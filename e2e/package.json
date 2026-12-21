@@ -1,0 +1,8 @@
+{
+  "name": "shop-management-browser-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test browser.test.mjs responsive.test.mjs" },
+  "devDependencies": { "playwright-core": "1.56.1" }
+}
+

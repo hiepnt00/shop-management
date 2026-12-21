@@ -1,0 +1,37 @@
+services:
+  db-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: shop_test
+      POSTGRES_USER: fixture
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs: [/var/lib/postgresql/data]
+    networks: [test]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fixture", "-d", "shop_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  verify-api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: base
+    networks: [test]
+    depends_on:
+      db-test:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://fixture@db-test:5432/shop_test
+      DOMAIN_TEST_DATABASE_URL: postgresql://fixture@db-test:5432/shop_test
+    command: ["sh", "-ec", "npm run migrate && npm run format && npm run lint && npm run typecheck && npm test && npm run build"]
+  verify-web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: base
+    networks: [test]
+    command: ["sh", "-ec", "npm run format && npm run lint && npm run typecheck && npm test && npm run build"]
+networks:
+  test:
+    internal: true

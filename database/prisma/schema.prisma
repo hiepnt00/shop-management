@@ -1,0 +1,217 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id String @id @default(uuid())
+  username String @unique
+  passwordHash String
+  fullName String?
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  sessions Session[]
+}
+
+model Session {
+  tokenHash String @id
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+}
+
+model Product {
+  id String @id @default(uuid())
+  code String @unique
+  name String
+  category String?
+  productUrl String?
+  isDeleted Boolean @default(false)
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  skus Sku[]
+  images ProductImage[]
+}
+
+model Sku {
+  id String @id @default(uuid())
+  productId String
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  skuCode String @unique
+  defaultSalePrice Int @default(0)
+  color String @default("")
+  size String @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lines PurchaseReceiptLine[]
+  items SalesOrderItem[]
+  lots StockLot[]
+  allocations InventoryAllocation[]
+  @@unique([productId, color, size])
+}
+
+model ProductImage {
+  id String @id @default(uuid())
+  productId String
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  storageKey String
+  publicUrl String
+  position Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([productId, position])
+  @@index([storageKey])
+}
+
+model ImageCleanup {
+  storageKey String @id
+  createdAt DateTime @default(now())
+}
+
+model PurchaseReceipt {
+  id String @id @default(uuid())
+  receiptCode String @unique
+  isPaid Boolean @default(false)
+  supplierName String
+  status String @default("DRAFT")
+  orderedAt DateTime @default(now())
+  receivedAt DateTime?
+  note String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lines PurchaseReceiptLine[]
+  @@index([status, receivedAt])
+}
+
+model PurchaseReceiptLine {
+  id String @id @default(uuid())
+  receiptId String
+  receipt PurchaseReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  skuId String
+  sku Sku @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  orderedQuantity Int
+  receivedQuantity Int @default(0)
+  unitCost Int
+  lot StockLot?
+  @@index([skuId])
+  @@index([receiptId])
+}
+
+model StockLot {
+  id String @id @default(uuid())
+  receiptLineId String @unique
+  receiptLine PurchaseReceiptLine @relation(fields: [receiptLineId], references: [id], onDelete: Cascade)
+  skuId String
+  sku Sku @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  receivedQuantity Int
+  remainingQuantity Int
+  unitCost Int
+  receivedAt DateTime
+  allocations InventoryAllocation[]
+  @@index([skuId, receivedAt])
+}
+
+model SalesOrder {
+  id String @id @default(uuid())
+  orderCode String @unique
+  salesChannel String?
+  orderDate DateTime @default(now())
+  customerName String
+  phone String
+  shippingAddress String
+  note String?
+  status String @default("NEW")
+  newColumnSortOrder Int @default(0)
+  shippingPriority Int @default(0)
+  cancelledAt DateTime?
+  deliveredAt DateTime?
+  returnCompletedAt DateTime?
+  paymentMethod String @default("COD")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  items SalesOrderItem[]
+  shipping ShippingRecord?
+  @@index([status, newColumnSortOrder])
+  @@index([cancelledAt])
+}
+
+model SalesOrderItem {
+  id String @id @default(uuid())
+  orderId String
+  order SalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  skuId String
+  sku Sku @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  quantity Int
+  unitSalePrice Int
+  allocations InventoryAllocation[]
+  @@index([skuId])
+  @@index([orderId])
+}
+
+model ShippingRecord {
+  id String @id @default(uuid())
+  orderId String @unique
+  order SalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  carrierName String?
+  trackingCode String?
+  shippedAt DateTime?
+  deliveredAt DateTime?
+  shippingFee Int @default(0)
+  customerShippingFee Int @default(0)
+  shippingPayer String?
+  codAmount Int @default(0)
+  actualReturnShippingFee Int @default(0)
+  note String?
+}
+
+model InventoryAllocation {
+  id String @id @default(uuid())
+  orderItemId String
+  orderItem SalesOrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  skuId String
+  sku Sku @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  stockLotId String?
+  stockLot StockLot? @relation(fields: [stockLotId], references: [id], onDelete: Cascade)
+  allocatedQuantity Int
+  unitCost Int
+  allocationKind String
+  @@index([orderItemId])
+  @@index([skuId])
+  @@index([stockLotId])
+}
+
+model Expense {
+  id String @id @default(uuid())
+  expenseDate DateTime
+  amount Int
+  description String
+  sourceType String @default("MANUAL")
+  sourceId String? @unique
+  createdAt DateTime @default(now())
+  @@index([expenseDate])
+}
+
+model AdvertisingExpense {
+  campaignName String @default("")
+  adName String @default("")
+  messageCount Int @default(0)
+  potentialMessages Int @default(0)
+  closedOrders Int @default(0)
+  unitsSold Int @default(0)
+  revenue Int @default(0)
+  unitCost Int @default(0)
+  packagingPerOrder Int @default(0)
+  otherCost Int @default(0)
+  id String @id @default(uuid())
+  expenseDate DateTime
+  amount Int
+  createdAt DateTime @default(now())
+  @@index([expenseDate])
+}
+

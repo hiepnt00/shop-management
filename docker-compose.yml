@@ -1,0 +1,82 @@
+name: shop-management
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/api.Dockerfile
+  environment: &runtime
+    DATABASE_URL: postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:?}?schema=public
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+  migrate:
+    <<: *app
+    command: ["./node_modules/.bin/prisma", "migrate", "deploy", "--schema", "../database/prisma/schema.prisma"]
+    depends_on:
+      db:
+        condition: service_healthy
+  provision:
+    image: postgres:16-alpine
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:?}
+      PGUSER: ${POSTGRES_USER:?}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      SHOP_RUNTIME_PASSWORD: ${SHOP_RUNTIME_PASSWORD:?}
+    volumes:
+      - ./docker/runtime-role.sql:/provision.sql:ro
+    command: ["psql", "-X", "-f", "/provision.sql"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  api:
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql://shop_runtime:${SHOP_RUNTIME_PASSWORD:?}@db:5432/${POSTGRES_DB:?}?schema=public
+      NODE_ENV: development
+      APP_PORT: 3000
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:?}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?}
+      INITIAL_ADMIN_FULL_NAME: ${INITIAL_ADMIN_FULL_NAME:-Shop Admin}
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:?}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      FRONTEND_URL: ${CORS_ORIGIN:-http://localhost:8080}
+      APP_TIMEZONE: Asia/Ho_Chi_Minh
+      UPLOAD_STORAGE_PATH: /app/storage/uploads
+      MAX_PRODUCT_IMAGE_SIZE_MB: 8
+    volumes:
+      - uploads:/app/storage/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+    restart: unless-stopped
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  pgdata:
+  uploads:

@@ -1,0 +1,20 @@
+server {
+    access_log off;
+    listen 80;
+    server_name shop.example.com;
+    return 301 https://shop.example.com$request_uri;
+}
+server {
+    access_log off;
+    listen 443 ssl;
+    server_name shop.example.com;
+    ssl_certificate /etc/letsencrypt/live/shop.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/shop.example.com/privkey.pem;
+    client_max_body_size 10m;
+    location / {
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_pass http://127.0.0.1:8080;
+    }
+}
+

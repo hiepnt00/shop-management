@@ -1,0 +1,9 @@
+services:
+  api:
+    environment:
+      TRUST_PROXY: 'true'
+      NODE_ENV: production
+      AUTH_COOKIE_SECURE: "true"
+      CORS_ORIGIN: ${CORS_ORIGIN:?Set the public https origin}
+
+
