@@ -20,7 +20,12 @@ export const labels: Record<Status, string> = {
   DELIVERED: "Giao thành công",
   CANCELLED: "Đã hủy",
 };
-export const columns = [
+export interface BoardColumn {
+  key: string;
+  name: string;
+  statuses: Status[];
+}
+export const columns: BoardColumn[] = [
   { key: "NEW", name: "Đơn mới", statuses: ["NEW", "CONFIRMED"] },
   { key: "SHIPPING", name: "Vận chuyển", statuses: ["WAITING", "IN_TRANSIT"] },
   {
@@ -33,19 +38,36 @@ export const columns = [
 export const nextStates: Record<Status, Status[]> = {
   NEW: ["CONFIRMED", "WAITING"],
   CONFIRMED: ["NEW", "WAITING"],
-  WAITING: ["IN_TRANSIT"],
-  IN_TRANSIT: ["DELIVERED", "RETURNING"],
+  WAITING: ["IN_TRANSIT", "NEW"],
+  IN_TRANSIT: ["DELIVERED", "RETURNING", "NEW"],
   DELIVERED: ["RETURNING"],
   RETURNING: ["RETURN_COMPLETED"],
   RETURN_COMPLETED: [],
   CANCELLED: [],
 };
-export function moveBefore(ids: string[], source: string, target: string) {
-  if (source === target || !ids.includes(source) || !ids.includes(target))
+export function columnTarget(status: Status, column: BoardColumn) {
+  const target = column.statuses[0];
+  if (!column.statuses.includes(status) && nextStates[status].includes(target))
+    return target;
+}
+export function moveBefore(
+  ids: string[],
+  source: string,
+  target: string | null,
+) {
+  if (
+    source === target ||
+    !ids.includes(source) ||
+    (target !== null && !ids.includes(target))
+  )
     return ids;
   const result = ids.filter((id) => id !== source);
-  result.splice(result.indexOf(target), 0, source);
-  return result;
+  result.splice(
+    target === null ? result.length : result.indexOf(target),
+    0,
+    source,
+  );
+  return result.every((id, i) => id === ids[i]) ? ids : result;
 }
 export const canRestore = (stamp?: string, now = Date.now()) =>
   !!stamp && now <= Date.parse(stamp) + 86400000;

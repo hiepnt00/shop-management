@@ -91,11 +91,10 @@ function Images({ product }: { product: Product }) {
     </section>
   );
 }
-type Variant = Pick<Sku, "skuCode" | "color" | "size" | "defaultSalePrice"> & {
+type Variant = Pick<Sku, "color" | "size" | "defaultSalePrice"> & {
   id?: string;
 };
 const variant = (): Variant => ({
-  skuCode: "",
   color: "",
   size: "",
   defaultSalePrice: 0,
@@ -103,7 +102,6 @@ const variant = (): Variant => ({
 function Form({ product, close }: { product?: Product; close: () => void }) {
   const formId = useId();
   const [name, setName] = useState(product?.name || ""),
-    [code, setCode] = useState(product?.code || ""),
     [category, setCategory] = useState(product?.category || ""),
     [url, setUrl] = useState(product?.productUrl || "");
   const [variants, setVariants] = useState<Variant[]>(
@@ -128,26 +126,19 @@ function Form({ product, close }: { product?: Product; close: () => void }) {
             method: product ? "PATCH" : "POST",
             body: {
               name,
-              code,
               category,
               productUrl: url || null,
-              skus: variants.map(
-                ({ id, skuCode, color, size, defaultSalePrice }) => ({
-                  id,
-                  skuCode,
-                  color,
-                  size,
-                  defaultSalePrice,
-                }),
-              ),
+              skus: variants.map(({ id, color, size, defaultSalePrice }) => ({
+                id,
+                color,
+                size,
+                defaultSalePrice,
+              })),
             },
           });
         }}
       >
-        <div className="fields">
-          <Field label="Mã sản phẩm" required value={code} change={setCode} />
-          <Field label="Tên sản phẩm" required value={name} change={setName} />
-        </div>
+        <Field label="Tên sản phẩm" required value={name} change={setName} />
         <Field label="Danh mục" value={category} change={setCategory} />
         <Field
           label="Liên kết sản phẩm"
@@ -158,12 +149,6 @@ function Form({ product, close }: { product?: Product; close: () => void }) {
         <h3>Biến thể</h3>
         {variants.map((v, i) => (
           <div className="line" key={v.id || i}>
-            <Field
-              label="Mã SKU"
-              required
-              value={v.skuCode}
-              change={(val) => field(i, "skuCode", val)}
-            />
             <div className="fields">
               <Field
                 label="Màu"

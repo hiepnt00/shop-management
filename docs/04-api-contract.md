@@ -110,3 +110,11 @@ Optional query params: `from`, `to`. If omitted, all time. Validate `from <= to`
 ## Precision of report totals
 
 VND is stored as integers. Dashboard aggregate amounts and Top 10 quantities are JSON numbers within the JavaScript safe integer range. Larger absolute values are returned as base-10 integer strings. The web UI formats those values exactly. Chart coordinates use numeric approximations for drawing. Detailed tables and tooltips preserve the original values.
+
+### Shipping back to New
+
+POST /orders/:id/transition with targetColumn NEW and targetStatus NEW requeues a WAITING or IN_TRANSIT order at the bottom of New. IN_TRANSIT requires an explicit boolean goodsBackAtShop set to true; otherwise the server returns HTTP 409 with GOODS_RETURN_CONFIRMATION_REQUIRED. For an In Transit reversal, send the current shippedAt timestamp as expectedShippedAt. A stale handoff or mismatched expectedStatus raises ORDER_TRANSITION_INVALID within the same transaction. New-column reordering uses the separate reorder endpoint.
+
+### Product and SKU codes
+
+POST /products accepts a product without code and variants without skuCode. The server generates unique SP- and SKU-prefixed codes and returns them with the saved records. PATCH /products/:id preserves omitted codes on existing records and assigns codes to newly added variants. Existing API clients can still submit explicit codes.

@@ -220,6 +220,9 @@ export class OrdersService {
   move(id: string, raw: unknown) {
     const {
       targetStatus: next,
+      expectedStatus,
+      expectedShippedAt,
+      goodsBackAtShop,
       targetColumn,
       actualReturnShippingFee: fee,
     } = input(transition, raw);
@@ -231,8 +234,34 @@ export class OrdersService {
         targetColumn === "RETURN"
       )
         return current;
+      if (expectedStatus !== undefined && expectedStatus !== current.status)
+        conflict(
+          "ORDER_TRANSITION_INVALID",
+          "Trạng thái đơn đã thay đổi. Hãy tải lại bảng đơn hàng.",
+        );
       if (!validTransition(current.status, targetColumn, next))
         conflict("ORDER_TRANSITION_INVALID", "Transition is unavailable.");
+      const backToNew = next === "NEW" && current.column === "SHIPPING";
+      if (
+        backToNew &&
+        current.status === "IN_TRANSIT" &&
+        goodsBackAtShop !== true
+      )
+        conflict(
+          "GOODS_RETURN_CONFIRMATION_REQUIRED",
+          "Cần xác nhận hàng đã về shop trước khi chuyển về Đơn mới.",
+        );
+      if (
+        backToNew &&
+        current.status === "IN_TRANSIT" &&
+        (!expectedShippedAt ||
+          Date.parse(expectedShippedAt) !==
+            current.shipping?.shippedAt?.getTime())
+      )
+        conflict(
+          "ORDER_TRANSITION_INVALID",
+          "Lần bàn giao đã thay đổi. Hãy tải lại đơn và xác nhận hàng đã về shop.",
+        );
       if (["IN_TRANSIT", "DELIVERED"].includes(next)) {
         const short = current.items.find(
           (i) => i.quantity !== i.allocatedQuantity,
@@ -253,15 +282,21 @@ export class OrdersService {
         where: { id },
         data: {
           status: next,
+          newColumnSortOrder: backToNew
+            ? await this.bottom(tx, "newColumnSortOrder")
+            : undefined,
           shippingPriority:
             next === "WAITING"
               ? await this.bottom(tx, "shippingPriority")
-              : undefined,
+              : backToNew
+                ? 0
+                : undefined,
           deliveredAt: next === "DELIVERED" ? now : undefined,
           returnCompletedAt: next === "RETURN_COMPLETED" ? now : undefined,
         },
       });
       if (
+        backToNew ||
         next === "IN_TRANSIT" ||
         next === "DELIVERED" ||
         next === "RETURN_COMPLETED"
@@ -269,7 +304,8 @@ export class OrdersService {
         await tx.shippingRecord.update({
           where: { orderId: id },
           data: {
-            shippedAt: next === "IN_TRANSIT" ? now : undefined,
+            shippedAt:
+              next === "IN_TRANSIT" ? now : backToNew ? null : undefined,
             deliveredAt: next === "DELIVERED" ? now : undefined,
             actualReturnShippingFee:
               next === "RETURN_COMPLETED" ? fee : undefined,

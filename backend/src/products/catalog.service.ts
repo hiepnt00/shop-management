@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { randomBytes } from "node:crypto";
 import { PrismaService } from "../common/prisma.service";
 import {
   listQuery,
@@ -20,6 +21,37 @@ const relations = {
     select: { id: true, position: true, publicUrl: true },
   },
 } satisfies Prisma.ProductInclude;
+
+type CodeField = "code" | "skuCode";
+
+async function withGeneratedCodes<T>(
+  write: (generate: (field: CodeField) => string) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const generated = new Set<CodeField>();
+    try {
+      return await write((field) => {
+        generated.add(field);
+        const prefix = field === "code" ? "SP" : "SKU";
+        return prefix + "-" + randomBytes(6).toString("hex").toUpperCase();
+      });
+    } catch (error) {
+      if (
+        attempt >= 3 ||
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== "P2002"
+      )
+        throw error;
+      const target = error.meta?.target;
+      if (
+        !Array.isArray(target) ||
+        target.length !== 1 ||
+        !generated.has(target[0])
+      )
+        throw error;
+    }
+  }
+}
 
 export async function lockProduct(tx: Prisma.TransactionClient, id: string) {
   const [row] = await tx.$queryRaw<
@@ -70,30 +102,50 @@ export class CatalogService {
 
   create(input: unknown) {
     const { skus, ...fields } = newProduct.parse(input);
-    return this.db.product.create({
-      data: { ...fields, skus: { create: skus } },
-      include: relations,
-    });
+    return withGeneratedCodes((generate) =>
+      this.db.product.create({
+        data: {
+          ...fields,
+          code: fields.code ?? generate("code"),
+          skus: {
+            create: skus.map((sku) => ({
+              ...sku,
+              skuCode: sku.skuCode ?? generate("skuCode"),
+            })),
+          },
+        },
+        include: relations,
+      }),
+    );
   }
 
   update(id: string, input: unknown) {
     const { skus = [], ...fields } = updateProduct.parse(input);
-    return this.db.$transaction(async (tx) => {
-      await lockProduct(tx, id);
-      for (const { id: skuId, ...sku } of skus) {
-        if (skuId)
-          await tx.sku.update({
-            where: { id: skuId, productId: id },
-            data: sku,
-          });
-        else await tx.sku.create({ data: { ...sku, productId: id } });
-      }
-      return tx.product.update({
-        where: { id },
-        data: fields,
-        include: relations,
-      });
-    });
+    return withGeneratedCodes((generate) =>
+      this.db.$transaction(async (tx) => {
+        await lockProduct(tx, id);
+        for (const { id: skuId, ...sku } of skus) {
+          if (skuId)
+            await tx.sku.update({
+              where: { id: skuId, productId: id },
+              data: sku,
+            });
+          else
+            await tx.sku.create({
+              data: {
+                ...sku,
+                productId: id,
+                skuCode: sku.skuCode ?? generate("skuCode"),
+              },
+            });
+        }
+        return tx.product.update({
+          where: { id },
+          data: fields,
+          include: relations,
+        });
+      }),
+    );
   }
 
   async remove(id: string) {

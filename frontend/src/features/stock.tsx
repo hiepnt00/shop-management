@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Plus } from "lucide-react";
 import { useRead, useList, useWrite } from "../lib/api";
 import { localDay, money } from "../lib/domain";
+import { skuLabel } from "../lib/sku-label";
 import { Empty, Field, Load, Panel, Save, Table } from "../components/common";
 import { Button } from "../components/ui/button";
 import { LineEditor, blankLine, type LineInput } from "../components/lines";
@@ -166,17 +167,14 @@ interface Allocation {
   allocationKind: string;
   allocatedQuantity: number;
   unitCost: number;
-  orderItem: { order: { orderCode: string } };
+  orderItem: { order: { customerName: string; orderDate: string } };
 }
 function StockDetail({ s, close }: { s: Stock; close: () => void }) {
   const path = "/inventory/skus/" + s.skuId;
   const lots = useList<Lot>(path + "/lots"),
     alloc = useList<Allocation>(path + "/allocations");
   return (
-    <Panel
-      title={s.sku.skuCode + " · " + (s.sku.product?.name || "")}
-      onClose={close}
-    >
+    <Panel title={skuLabel(s.sku)} onClose={close}>
       <h3>Lô nhập FIFO</h3>
       <Load loading={lots.isPending} error={lots.error} />
       {lots.data && (
@@ -194,10 +192,13 @@ function StockDetail({ s, close }: { s: Stock; close: () => void }) {
       <h3>Phân bổ theo đơn</h3>
       <Load loading={alloc.isPending} error={alloc.error} />
       {alloc.data && (
-        <Table heads={["Mã đơn", "Tình trạng", "SL", "Giá vốn / SP"]}>
+        <Table heads={["Người nhận", "Tình trạng", "SL", "Giá vốn / SP"]}>
           {alloc.data.map((a) => (
             <tr key={a.id}>
-              <td>{a.orderItem.order.orderCode}</td>
+              <td>
+                {a.orderItem.order.customerName}
+                <small>{localDay(a.orderItem.order.orderDate)}</small>
+              </td>
               <td>
                 {a.allocationKind === "SHORTAGE" ? "Thiếu hàng" : "Đã phân bổ"}
               </td>
@@ -215,7 +216,7 @@ export function Inventory() {
     [selected, set] = useState<Stock | null>(null),
     [search, setSearch] = useState("");
   const list = q.data?.filter((s) =>
-    (s.sku.skuCode + " " + s.sku.product?.name)
+    (s.sku.skuCode + " " + skuLabel(s.sku))
       .toLowerCase()
       .includes(search.toLowerCase()),
   );
@@ -233,7 +234,7 @@ export function Inventory() {
       {list && (
         <Table
           heads={[
-            "SKU / Sản phẩm",
+            "Sản phẩm",
             "Thực tế",
             "Giữ chỗ",
             "Khả dụng",
@@ -245,9 +246,8 @@ export function Inventory() {
             <tr key={s.skuId}>
               <td>
                 <button className="link" onClick={() => set(s)}>
-                  {s.sku.skuCode}
+                  {skuLabel(s.sku)}
                 </button>
-                <small>{s.sku.product?.name}</small>
               </td>
               <td>{s.physical}</td>
               <td>{s.reserved}</td>

@@ -39,7 +39,7 @@ Four columns:
 3. Hoàn hàng — Đang hoàn / Hoàn thành công.
 4. Giao thành công — single state.
 
-Only New supports drag/drop ordering.
+Drop a card onto a destination column to perform an allowed transition, including on empty space. Only New supports manual ordering inside a column. Dropping a Shipping order into New always appends it at the bottom, regardless of the drop position. Prompt for confirmation that the goods are back at the shop if the order is In Transit. The detail drawer provides the same transitions using buttons.
 
 Card shows recipient name prominently, phone, address, item quantity, amount and stock readiness. Applicable substatuses use a small switch. Clicking opens a detail drawer with customer info, item lines/prices, allocation/shortage, shipping/COD and permitted actions.
 
@@ -65,3 +65,11 @@ General expense has only date, amount and description. Advertising fields must b
 
 ## Feedback
 Use toasts for success/rejection. For shortage errors, identify SKU and required vs allocated quantities. Do not show success before backend confirmation.
+
+## Nhận diện sản phẩm và đơn hàng
+
+- Khi tạo sản phẩm hoặc thêm biến thể, chỉ nhập thông tin sản phẩm, màu, kích thước và giá. Mã sản phẩm và mã SKU do API sinh khi lưu.
+- Bộ chọn sản phẩm ở đơn hàng và phiếu nhập hiển thị “Tên sản phẩm - Màu sắc - Kích thước”. Với thuộc tính bỏ trống, hiển thị “Không phân màu” hoặc “Không phân cỡ”. Giá trị lựa chọn vẫn là ID của SKU tương ứng.
+- Thẻ đơn, chi tiết đơn, danh sách vận chuyển, đơn hủy và phân bổ kho nhận diện đơn bằng thông tin người nhận. ID và mã đơn vẫn dùng cho liên kết dữ liệu và tìm kiếm nội bộ.
+- Nhãn trạng thái nằm ở góc trên bên phải thẻ. Viền màu giúp phân biệt nhanh, còn chữ trên nhãn cho biết chính xác trạng thái và giữ chức năng chuyển trạng thái hiện có.
+- Dòng sản phẩm trong chi tiết đơn dùng ảnh đại diện hiện tại của sản phẩm. Có thể phóng to bằng chuột, bàn phím hoặc thao tác chạm. Với sản phẩm chưa có ảnh, hiển thị ký hiệu thay thế.

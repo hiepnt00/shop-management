@@ -57,6 +57,7 @@ Meaning:
 - In Transit → Return/Returning is allowed.
 - Delivered → Return/Returning is allowed.
 - No direct New → Delivered or New → Return.
+- WAITING and IN_TRANSIT can return to NEW at the bottom of the New queue. For IN_TRANSIT the operator must explicitly confirm the goods are physically back at the shop. Clear the current handoff timestamp, keep the shipping record and recalculate allocation at New priority in the same transaction. This correction does not generate a return-shipping expense.
 - No arbitrary jumps/reverse transitions. Backend enforces all transitions.
 - No order status/action history feature.
 

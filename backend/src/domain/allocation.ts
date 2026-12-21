@@ -14,8 +14,8 @@ export const orderColumns: Record<string, string> = {
 const transitions: Record<string, string[]> = {
   NEW: ["CONFIRMED", "WAITING"],
   CONFIRMED: ["NEW", "WAITING"],
-  WAITING: ["IN_TRANSIT"],
-  IN_TRANSIT: ["DELIVERED", "RETURNING"],
+  WAITING: ["IN_TRANSIT", "NEW"],
+  IN_TRANSIT: ["DELIVERED", "RETURNING", "NEW"],
   DELIVERED: ["RETURNING"],
   RETURNING: ["RETURN_COMPLETED"],
 };

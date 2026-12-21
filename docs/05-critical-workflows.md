@@ -23,6 +23,13 @@
 4. If short, return `409 ORDER_STOCK_INSUFFICIENT`.
 5. Otherwise set In Transit. This means actual carrier handoff.
 
+## Shipping → New
+
+1. Read the current order while holding the inventory writer lock.
+2. For an In Transit order, require the operator to confirm the goods have physically arrived back at the shop. Match the handoff timestamp they saw to the active shipping record.
+3. Set the order to New/NEW at the bottom of manual priority, clear the current handoff time and retain its single shipping record, carrier, tracking and COD.
+4. Reconcile affected SKUs in the same transaction. Waiting and other higher-priority demand can take the released allocation. This correction does not create a return-shipping expense.
+
 ## Mark Delivered
 1. Validate from In Transit.
 2. Require full allocation.

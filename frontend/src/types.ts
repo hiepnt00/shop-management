@@ -58,6 +58,7 @@ export type Status =
   | "DELIVERED"
   | "CANCELLED";
 export interface Shipping {
+  shippedAt?: string | null;
   carrierName?: string;
   trackingCode?: string;
   shippingFee?: number;

@@ -87,6 +87,64 @@ test(
     const path = "/products/" + product.id;
     try {
       assert.equal(product.skus.length, 2);
+      assert.equal(product.code, code);
+      assert.deepEqual(product.skus.map((sku) => sku.skuCode).sort(), [
+        code + "-L",
+        code + "-M",
+      ]);
+      const automatic = {
+        name: "Synthetic automatic codes",
+        skus: [
+          { color: "Red", size: "S" },
+          { color: "Red", size: "M" },
+        ],
+      };
+      const created = await Promise.all([
+        check("/products", "POST", automatic, 201),
+        check("/products", "POST", automatic, 201),
+      ]);
+      try {
+        for (const entry of created) {
+          assert.match(entry.code, /^SP-[A-F0-9]{12}$/);
+          for (const sku of entry.skus)
+            assert.match(sku.skuCode, /^SKU-[A-F0-9]{12}$/);
+        }
+        assert.notEqual(created[0].code, created[1].code);
+        const skuCodes = created.flatMap((p) => p.skus.map((s) => s.skuCode));
+        assert.equal(new Set(skuCodes).size, 4);
+        const existing = created[0].skus[0];
+        const edited = await check(
+          "/products/" + created[0].id,
+          "PATCH",
+          {
+            name: "Renamed",
+            skus: [
+              { id: existing.id, color: "Blue", size: existing.size },
+              { color: "Green", size: "L" },
+            ],
+          },
+          200,
+        );
+        assert.equal(edited.code, created[0].code);
+        for (const sku of created[0].skus)
+          assert.equal(
+            edited.skus.find((s) => s.id === sku.id)?.skuCode,
+            sku.skuCode,
+          );
+        const added = edited.skus.find((s) => s.color === "Green");
+        assert.match(added.skuCode, /^SKU-[A-F0-9]{12}$/);
+        assert.ok(!skuCodes.includes(added.skuCode));
+        await check("/products", "POST", { ...automatic, code }, 409);
+        await check(
+          "/products",
+          "POST",
+          { ...automatic, skus: [{ skuCode: existing.skuCode }] },
+          409,
+        );
+      } finally {
+        for (const entry of created)
+          await check("/products/" + entry.id, "DELETE", undefined, 200);
+      }
       assert.equal(
         (await check("/skus?q=" + code, "GET", undefined, 200)).total,
         2,

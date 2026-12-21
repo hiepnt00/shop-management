@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useList } from "../lib/api";
+import { skuLabel } from "../lib/sku-label";
 import type { Sku } from "../types";
 import { Button } from "./ui/button";
 import { Field, Load } from "./common";
@@ -35,7 +36,7 @@ export function LineEditor({
       {rows.map((r, i) => (
         <div className="line" key={i}>
           <label>
-            SKU
+            Sản phẩm - màu sắc - kích thước
             <select
               required
               value={r.skuId}
@@ -53,15 +54,13 @@ export function LineEditor({
                 })
               }
             >
-              <option value="">Chọn SKU</option>
+              <option value="">Chọn sản phẩm</option>
               {r.skuId && !skus.data?.some((s) => s.id === r.skuId) && (
-                <option value={r.skuId}>
-                  {r.sku?.skuCode || r.skuId} · đã lưu
-                </option>
+                <option value={r.skuId}>{skuLabel(r.sku)}</option>
               )}
               {skus.data?.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.skuCode} · {s.product?.name}
+                  {skuLabel(s)}
                 </option>
               ))}
             </select>

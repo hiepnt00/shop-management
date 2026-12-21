@@ -64,7 +64,16 @@ export class InventoryService {
       orderBy: { id: "asc" },
       include: {
         orderItem: {
-          include: { order: { select: { orderCode: true, status: true } } },
+          include: {
+            order: {
+              select: {
+                orderCode: true,
+                status: true,
+                customerName: true,
+                orderDate: true,
+              },
+            },
+          },
         },
       },
     });

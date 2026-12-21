@@ -128,6 +128,9 @@ export const transition = z
   .object({
     targetColumn: z.enum(["NEW", "SHIPPING", "RETURN", "DELIVERED"]),
     targetStatus: z.enum(statuses),
+    expectedStatus: z.enum(statuses).optional(),
+    expectedShippedAt: instant.optional(),
+    goodsBackAtShop: z.boolean().optional(),
     actualReturnShippingFee: money.optional(),
   })
   .strict();

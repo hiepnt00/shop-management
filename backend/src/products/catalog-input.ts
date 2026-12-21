@@ -12,14 +12,19 @@ const url = z
   .optional();
 export const variant = z
   .object({
-    skuCode: label,
+    skuCode: label.optional(),
     color: z.string().trim().max(120).default(""),
     size: z.string().trim().max(120).default(""),
     defaultSalePrice: z.number().int().min(0).max(2147483647).optional(),
   })
   .strict();
 const fields = z
-  .object({ code: label, name: label, category: optionalText, productUrl: url })
+  .object({
+    code: label.optional(),
+    name: label,
+    category: optionalText,
+    productUrl: url,
+  })
   .strict();
 export const newProduct = fields.extend({
   skus: z.array(variant).min(1).max(500),

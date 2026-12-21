@@ -137,6 +137,11 @@ test("historical replay covers handed-off demand first and leaves waiting shorta
   );
 });
 test("transition matrix enforces handoff and column agreement", () => {
+  assert.equal(validTransition("WAITING", "NEW", "NEW"), true);
+  assert.equal(validTransition("IN_TRANSIT", "NEW", "NEW"), true);
+  assert.equal(validTransition("IN_TRANSIT", "NEW", "CONFIRMED"), false);
+  assert.equal(validTransition("DELIVERED", "NEW", "NEW"), false);
+  assert.equal(validTransition("RETURNING", "NEW", "NEW"), false);
   assert.equal(validTransition("NEW", "DELIVERED", "DELIVERED"), false);
   assert.equal(validTransition("NEW", "RETURN", "RETURNING"), false);
   assert.equal(validTransition("NEW", "SHIPPING", "IN_TRANSIT"), false);

@@ -15,7 +15,6 @@ import {
   labels,
   localDay,
   money,
-  moveBefore,
   nextStates,
 } from "../lib/domain";
 import {
@@ -30,6 +29,46 @@ import {
 import { blankLine, LineEditor, type LineInput } from "../components/lines";
 import { Button } from "../components/ui/button";
 import type { Order, Shipping, Status } from "../types";
+import { skuLabel } from "../lib/sku-label";
+import { OrderThumbnail } from "../components/OrderThumbnail";
+import { useOrderDrag } from "./useOrderDrag";
+
+const orderDay = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: "Asia/Ho_Chi_Minh",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+function transitionOrder(
+  write: ReturnType<typeof useWrite>,
+  order: Order,
+  status: Status,
+  fee?: number,
+) {
+  const goodsBack = order.status === "IN_TRANSIT" && status === "NEW";
+  if (
+    goodsBack &&
+    !window.confirm(
+      "Xác nhận hàng đã về shop và chuyển đơn về cuối cột Đơn mới?",
+    )
+  )
+    return;
+  write.mutate({
+    path: "/orders/" + order.id + "/transition",
+    body: {
+      targetStatus: status,
+      targetColumn: columns.find((c) => c.statuses.includes(status))?.key,
+      expectedStatus: order.status,
+      ...(goodsBack
+        ? { goodsBackAtShop: true, expectedShippedAt: order.shipping.shippedAt }
+        : {}),
+      ...(status === "RETURN_COMPLETED"
+        ? { actualReturnShippingFee: fee }
+        : {}),
+    },
+  });
+}
 
 function OrderForm({ order, close }: { order?: Order; close: () => void }) {
   const formId = useId();
@@ -44,7 +83,7 @@ function OrderForm({ order, close }: { order?: Order; close: () => void }) {
   const write = useWrite(close);
   return (
     <Panel
-      title={order ? "Sửa " + order.orderCode : "Tạo đơn hàng"}
+      title={order ? "Sửa đơn · " + order.customerName : "Tạo đơn hàng"}
       onClose={close}
       footer={<Save form={formId} busy={write.isPending} />}
     >
@@ -121,7 +160,7 @@ function ShippingForm({ order, close }: { order: Order; close: () => void }) {
   const w = useWrite(close);
   return (
     <Panel
-      title={"Vận chuyển · " + order.orderCode}
+      title={"Vận chuyển · " + order.customerName}
       onClose={close}
       footer={<Save form={formId} busy={w.isPending} />}
     >
@@ -258,19 +297,14 @@ function Detail({
     return <OrderForm order={o} close={() => setMode("view")} />;
   if (o && mode === "ship")
     return <ShippingForm order={o} close={() => setMode("view")} />;
-  const transition = (status: Status) =>
-    w.mutate({
-      path: "/orders/" + id + "/transition",
-      body: {
-        targetStatus: status,
-        targetColumn: columns.find((c) => c.statuses.includes(status))?.key,
-        ...(status === "RETURN_COMPLETED"
-          ? { actualReturnShippingFee: Number(fee) }
-          : {}),
-      },
-    });
+  const transition = (status: Status) => {
+    if (o) transitionOrder(w, o, status, Number(fee));
+  };
   return (
-    <Panel title={o?.orderCode || "Chi tiết đơn hàng"} onClose={close}>
+    <Panel
+      title={o ? "Chi tiết đơn · " + o.customerName : "Chi tiết đơn hàng"}
+      onClose={close}
+    >
       <Load loading={query.isPending} error={query.error} />
       {o && (
         <>
@@ -278,7 +312,7 @@ function Detail({
             <span className="tag">{labels[o.status]}</span>
             <Ready order={o} />
           </div>
-          <h2>{o.customerName}</h2>
+          <p>Ngày đặt {orderDay.format(new Date(o.orderDate))}</p>
           <p>
             {o.phone}
             <br />
@@ -286,18 +320,18 @@ function Detail({
           </p>
           <p>{o.note}</p>
           <h3>Chi tiết đơn</h3>
-          <Table heads={["SKU", "SL", "Đơn giá", "Đã cấp", "Thiếu"]}>
+          <Table heads={["Sản phẩm", "SL", "Đơn giá", "Đã cấp", "Thiếu"]}>
             {o.items.map((i, n) => (
               <tr key={i.id || n}>
                 <td>
-                  {i.sku?.product?.images?.[0] && (
-                    <img
-                      className="thumb"
-                      alt=""
-                      src={i.sku.product.images[0].publicUrl}
+                  <div className="order-product">
+                    <OrderThumbnail
+                      key={i.sku?.product?.images?.[0]?.publicUrl}
+                      src={i.sku?.product?.images?.[0]?.publicUrl}
+                      label={skuLabel(i.sku)}
                     />
-                  )}{" "}
-                  {i.sku?.skuCode || i.skuId}
+                    <span>{skuLabel(i.sku)}</span>
+                  </div>
                 </td>
                 <td>{i.quantity}</td>
                 <td>{money(i.unitSalePrice)}</td>
@@ -337,7 +371,9 @@ function Detail({
                   }
                 >
                   <ArrowRight size={14} />
-                  {labels[s]}
+                  {s === "NEW" && ["WAITING", "IN_TRANSIT"].includes(o.status)
+                    ? "Chuyển về Đơn mới"
+                    : labels[s]}
                 </Button>
               ))}
             {!o.cancelledAt && (
@@ -345,7 +381,11 @@ function Detail({
                 variant="danger"
                 disabled={w.isPending || cancel.isPending}
                 onClick={() => {
-                  if (window.confirm("Hủy đơn " + o.orderCode + "?"))
+                  if (
+                    window.confirm(
+                      `Hủy đơn của ${o.customerName} (${o.phone}) ngày ${orderDay.format(new Date(o.orderDate))}?`,
+                    )
+                  )
                     cancel.mutate({ path: "/orders/" + id + "/cancel" });
                 }}
               >
@@ -410,6 +450,13 @@ export function Orders({
     .map((o) => o.id);
   const reorder = (ids: string[]) =>
     w.mutate({ path: "/orders/reorder-new", body: { orderIds: ids } });
+  const drag = useOrderDrag(
+    all,
+    newIds,
+    w.isPending,
+    (order, status) => transitionOrder(w, order, status),
+    reorder,
+  );
   const displayed = all.filter((o) =>
     [o.orderCode, o.customerName, o.phone, o.shipping?.trackingCode]
       .join(" ")
@@ -422,7 +469,7 @@ export function Orders({
         <input
           className="search"
           aria-label="Tìm đơn hàng"
-          placeholder="Tìm mã đơn, tên, điện thoại…"
+          placeholder="Tìm người nhận, điện thoại, mã vận đơn…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -440,7 +487,7 @@ export function Orders({
       />
       {orders.data &&
         (mode === "board" ? (
-          <div className="board">
+          <div className="board" {...drag.boardProps}>
             {columns.map((c, j) => {
               const list = displayed.filter((o) =>
                 c.statuses.includes(o.status),
@@ -450,7 +497,11 @@ export function Orders({
                   (a, b) => newIds.indexOf(a.id) - newIds.indexOf(b.id),
                 );
               return (
-                <section className={"lane lane-" + j} key={c.key}>
+                <section
+                  className={"lane lane-" + j + drag.laneClass(c.key)}
+                  data-column={c.key}
+                  key={c.key}
+                >
                   <h3>
                     <i />
                     {c.name}
@@ -460,74 +511,32 @@ export function Orders({
                   {list.map((o) => (
                     <article
                       key={o.id}
-                      className="order-card"
-                      draggable={j === 0 && !w.isPending}
-                      onDragStart={(e) =>
-                        e.dataTransfer.setData("text/plain", o.id)
-                      }
-                      onDragOver={(e) => {
-                        if (j === 0) e.preventDefault();
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const source = e.dataTransfer.getData("text/plain");
-                        if (
-                          j === 0 &&
-                          newIds.includes(source) &&
-                          source !== o.id
-                        )
-                          reorder(moveBefore(newIds, source, o.id));
-                      }}
+                      className={"order-card" + drag.cardClass(o.id)}
+                      data-order-id={o.id}
+                      data-status={o.status}
+                      {...drag.cardProps(o)}
                     >
-                      <button
-                        className="card-main"
-                        onClick={() => select(o.id)}
-                      >
-                        <small>{o.orderCode}</small>
-                        <strong>{o.customerName}</strong>
-                        <span>{o.phone}</span>
-                        <span className="address">
-                          <MapPin size={13} />
-                          {o.shippingAddress}
-                        </span>
-                        <b>
-                          {money(
-                            o.items.reduce(
-                              (sum, i) => sum + i.quantity * i.unitSalePrice,
-                              0,
-                            ),
-                          )}
-                        </b>
-                        <span>
-                          {o.items.reduce((sum, i) => sum + i.quantity, 0)} sản
-                          phẩm
-                        </span>
-                      </button>
-                      <div className="card-foot">
-                        <Ready order={o} />
+                      <div className="card-head">
+                        <time dateTime={o.orderDate} title="Ngày đặt">
+                          {orderDay.format(new Date(o.orderDate))}
+                        </time>
                         {j === 0 ? (
-                          <>
-                            <button
-                              aria-label="Đổi trạng thái xác nhận"
-                              className="switch"
-                              role="switch"
-                              aria-checked={o.status === "CONFIRMED"}
-                              disabled={w.isPending}
-                              onClick={() =>
-                                w.mutate({
-                                  path: "/orders/" + o.id + "/transition",
-                                  body: {
-                                    targetColumn: "NEW",
-                                    targetStatus:
-                                      o.status === "NEW" ? "CONFIRMED" : "NEW",
-                                  },
-                                })
-                              }
-                            >
-                              {labels[o.status]}
-                            </button>
-                            <GripVertical size={14} />
-                          </>
+                          <button
+                            aria-label="Đổi trạng thái xác nhận"
+                            className="switch"
+                            role="switch"
+                            aria-checked={o.status === "CONFIRMED"}
+                            disabled={w.isPending}
+                            onClick={() =>
+                              transitionOrder(
+                                w,
+                                o,
+                                o.status === "NEW" ? "CONFIRMED" : "NEW",
+                              )
+                            }
+                          >
+                            {labels[o.status]}
+                          </button>
                         ) : j === 1 || j === 2 ? (
                           <button
                             className="switch"
@@ -555,19 +564,48 @@ export function Orders({
                                   "Đã bàn giao đơn cho đơn vị vận chuyển?",
                                 )
                               )
-                                w.mutate({
-                                  path: "/orders/" + o.id + "/transition",
-                                  body: {
-                                    targetColumn: "SHIPPING",
-                                    targetStatus: "IN_TRANSIT",
-                                  },
-                                });
+                                transitionOrder(w, o, "IN_TRANSIT");
                             }}
                           >
                             {labels[o.status]}
                           </button>
                         ) : (
-                          <small>{labels[o.status]}</small>
+                          <span className="tag">{labels[o.status]}</span>
+                        )}
+                      </div>
+                      <button
+                        className="card-main"
+                        onClick={() => select(o.id)}
+                      >
+                        <strong>{o.customerName}</strong>
+                        <span>{o.phone}</span>
+                        <span className="address">
+                          <MapPin size={13} />
+                          {o.shippingAddress}
+                        </span>
+                        <b>
+                          {money(
+                            o.items.reduce(
+                              (sum, i) => sum + i.quantity * i.unitSalePrice,
+                              0,
+                            ),
+                          )}
+                        </b>
+                        <span>
+                          {o.items.reduce((sum, i) => sum + i.quantity, 0)} sản
+                          phẩm
+                        </span>
+                      </button>
+                      <div className="card-foot">
+                        <Ready order={o} />
+                        {drag.canDrag(o) && (
+                          <span
+                            className="drag-grip"
+                            title="Kéo để di chuyển đơn"
+                            {...drag.gripProps(o)}
+                          >
+                            <GripVertical size={18} />
+                          </span>
                         )}
                       </div>
                       {j === 0 && newIds.length > 1 && (
@@ -613,10 +651,10 @@ export function Orders({
             <Table
               heads={
                 mode === "cancelled"
-                  ? ["Mã đơn", "Khách hàng", "Ngày hủy", "Khôi phục"]
+                  ? ["Người nhận", "Ngày đặt", "Ngày hủy", "Khôi phục"]
                   : [
-                      "Mã đơn",
                       "Người nhận",
+                      "Ngày đặt",
                       "Vận chuyển",
                       "Mã vận đơn",
                       "COD",
@@ -628,13 +666,11 @@ export function Orders({
                 <tr key={o.id}>
                   <td>
                     <button className="link" onClick={() => select(o.id)}>
-                      {o.orderCode}
+                      {o.customerName}
                     </button>
-                  </td>
-                  <td>
-                    {o.customerName}
                     <small>{o.phone}</small>
                   </td>
+                  <td>{orderDay.format(new Date(o.orderDate))}</td>
                   {mode === "cancelled" ? (
                     <>
                       <td>

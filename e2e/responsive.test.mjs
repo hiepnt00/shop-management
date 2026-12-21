@@ -48,9 +48,10 @@ test("responsive drawers keep fields inside and Save reachable on short and narr
     await page.getByRole("button", {name:"Đăng nhập",exact:true}).click();
     await page.getByRole("heading", {name:"Tổng quan cửa hàng"}).waitFor();
     const code = "LAYOUT-" + randomUUID();
+    const productName = code + " " + "W".repeat(60);
     const dialog = page.getByRole("dialog");
     const close = () => dialog.getByRole("button", {name:"Đóng",exact:true}).click();
-    let fixtureOrder;
+    let fixtureOrder, fixtureProduct;
     for (const [width,height] of [[320,568],[667,375],[820,720],[1440,900]]) {
       await page.setViewportSize({width,height});
       await navigate(page, "Sản phẩm");
@@ -60,26 +61,39 @@ test("responsive drawers keep fields inside and Save reachable on short and narr
       if (width === 320) {
         await dialog.getByRole("button",{name:"Lưu thay đổi"}).click();
         assert.equal(await dialog.locator("input:invalid").count() > 0, true);
-        await dialog.getByLabel("Mã sản phẩm").fill(code);
-        await dialog.getByLabel("Tên sản phẩm").fill("Sản phẩm thử " + "W".repeat(60));
+        assert.equal(await dialog.getByLabel("Mã sản phẩm",{exact:true}).count(),0);
+        assert.equal(await dialog.getByLabel("Mã SKU",{exact:true}).count(),0);
+        await dialog.getByLabel("Tên sản phẩm").fill(productName);
         for (const [i, color] of ["Xanh","Đỏ"].entries()) {
-          await dialog.getByLabel("Mã SKU").nth(i).fill(code + i);
           await dialog.getByLabel("Màu",{exact:true}).nth(i).fill(color);
+          await dialog.getByLabel("Kích cỡ").nth(i).fill("M");
         }
         const saved = page.waitForResponse(r => r.url().endsWith("/api/v1/products") && r.request().method() === "POST");
         await dialog.getByRole("button",{name:"Lưu thay đổi"}).click();
         const response = await saved;
         assert.equal(response.status(),201);
         const product = await response.json();
+        fixtureProduct = product;
+        assert.ok(product.code);
+        assert.ok(product.skus.every(s => s.skuCode));
+        assert.notEqual(product.skus[0].skuCode,product.skus[1].skuCode);
         await dialog.waitFor({state:"hidden"});
         const order=await page.request.post("/api/v1/orders",{headers:{"X-Requested-With":"XMLHttpRequest"},data:{customerName:code,phone:"000",shippingAddress:"Test",items:[{skuId:product.skus[0].id,quantity:1,unitSalePrice:100}]}});
         assert.equal(order.status(),201);
-        fixtureOrder = (await order.json()).orderCode;
+        fixtureOrder = await order.json();
       } else {
         await close();
       }
       await page.getByRole("row").filter({hasText:code}).getByRole("button",{name:"Chỉnh sửa"}).click();
       await dialog.getByLabel("Tải ảnh vào ô 5").waitFor({state:"attached"});
+      if (width === 320) {
+        const upload = page.waitForResponse(r=>r.url().endsWith("/products/"+fixtureProduct.id+"/images") && r.request().method()==="POST");
+        await dialog.getByLabel("Tải ảnh vào ô 1").setInputFiles({
+          name:"sample.png",mimeType:"image/png",
+          buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOoFg8AAAHzAOOk+rx6AAAAAElFTkSuQmCC","base64")
+        });
+        assert.equal((await upload).status(),201);
+      }
       await checkSave(dialog);
       await dialog.getByRole("button",{name:"Xóa sản phẩm"}).click({trial:true});
       await checkSave(dialog);
@@ -94,21 +108,44 @@ test("responsive drawers keep fields inside and Save reachable on short and narr
         if (addLine) {
           await dialog.getByRole("button",{name:"Thêm dòng"}).click();
           const selector=dialog.locator("select").filter({has:page.locator("option",{hasText:code})}).first();
-          await selector.selectOption({label:await selector.locator("option",{hasText:code}).first().innerText()});
+          await selector.selectOption({label:productName+" - Xanh - M"});
+          assert.equal(await selector.inputValue(),fixtureProduct.skus.find(s=>s.color==="Xanh").id);
         }
         await checkSave(dialog);
         await close();
       }
       await navigate(page,"Vận chuyển COD");
-      await page.getByRole("button",{name:fixtureOrder,exact:true}).click();
+      await page.getByRole("row").filter({hasText:code}).getByRole("button").first().click();
       await dialog.getByRole("button",{name:"Sửa vận chuyển"}).waitFor();
       await checkBounds(dialog);
+      assert.ok(!(await dialog.innerText()).includes(fixtureOrder.orderCode));
+      const thumbnail=dialog.locator(".order-thumbnail");
+      await thumbnail.hover();
+      const zoom=page.locator(".order-image-preview:popover-open");
+      await zoom.waitFor();
+      const big=await zoom.boundingBox(), thumb=await thumbnail.boundingBox();
+      assert.ok(big.width>thumb.width && big.x>=0 && big.x+big.width<=width+1);
+      await page.keyboard.press("Escape");
+      await zoom.waitFor({state:"hidden"});
       await dialog.getByRole("button",{name:"Sửa vận chuyển"}).click();
       await checkSave(dialog);
       console.info("Verified drawers at " + width + "×" + height);
       await close();
       if (await dialog.isVisible()) await close();
     }
+    await navigate(page,"Đơn hàng");
+    await page.getByLabel("Tìm đơn hàng").fill(code);
+    const card = page.locator('.order-card[data-order-id="'+fixtureOrder.id+'"]');
+    const badge = card.getByRole("switch");
+    await badge.waitFor();
+    assert.ok(!(await card.innerText()).includes(fixtureOrder.orderCode));
+    const bounds = await card.boundingBox(), tag = await badge.boundingBox();
+    assert.ok(tag.y < bounds.y+40 && tag.x+tag.width/2 > bounds.x+bounds.width/2);
+    const border = () => card.evaluate(el => getComputedStyle(el).borderLeftColor);
+    const newColor = await border();
+    await badge.click();
+    await card.getByRole("switch",{checked:true}).waitFor();
+    assert.notEqual(await border(),newColor);
   } finally {
     await browser.close();
   }

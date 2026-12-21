@@ -5,8 +5,24 @@ import {
   newProduct,
   slotSchema,
   reorderSchema,
+  updateProduct,
 } from "../src/products/catalog-input";
 import { decodeImage } from "../src/products/local-images";
+
+test("catalog codes may be omitted on creation and edit", () => {
+  const sku = { color: "Red", size: "L" };
+  const input = { name: "Example", skus: [sku] };
+  assert.deepEqual(newProduct.parse(input), input);
+  const edit = {
+    skus: [{ ...sku, id: "8e024632-ab5e-4aae-be59-848d4356c724" }],
+  };
+  assert.deepEqual(updateProduct.parse(edit), edit);
+  assert.equal(newProduct.safeParse({ ...input, code: " " }).success, false);
+  assert.equal(
+    newProduct.safeParse({ ...input, skus: [{ ...sku, skuCode: "" }] }).success,
+    false,
+  );
+});
 
 test("catalog requires independent variants and validates URLs and amounts", () => {
   const fields = { name: "Example", code: "EX" };

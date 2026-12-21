@@ -67,12 +67,65 @@ test(
       assert.ok(first.shipping && other.shipping);
       const transit = { targetColumn: "SHIPPING", targetStatus: "IN_TRANSIT" };
       await assert.rejects(orders.move(other.id, transit));
+      const back = { targetColumn: "NEW", targetStatus: "NEW" };
+      const handed = await orders.move(first.id, transit);
+      assert.ok(handed.shipping?.shippedAt);
+      await assert.rejects(
+        orders.move(first.id, back),
+        (err: unknown) =>
+          (err as { getResponse: () => { code: string } }).getResponse()
+            .code === "GOODS_RETURN_CONFIRMATION_REQUIRED",
+      );
+      await assert.rejects(
+        orders.move(first.id, {
+          ...back,
+          expectedStatus: "WAITING",
+          goodsBackAtShop: true,
+        }),
+      );
+      assert.equal((await orders.get(first.id)).status, "IN_TRANSIT");
+      const returned = await orders.move(first.id, {
+        ...back,
+        expectedStatus: "IN_TRANSIT",
+        expectedShippedAt: handed.shipping.shippedAt.toISOString(),
+        goodsBackAtShop: true,
+      });
+      assert.equal(returned.shipping?.id, handed.shipping?.id);
+      assert.equal(returned.shipping?.shippedAt, null);
+      assert.equal(returned.items[0].shortageQuantity, 1);
+      assert.equal((await orders.get(other.id)).items[0].allocatedQuantity, 1);
+      const wasWaiting = await orders.move(other.id, {
+        ...back,
+        expectedStatus: "WAITING",
+      });
+      assert.ok(wasWaiting.newColumnSortOrder > returned.newColumnSortOrder);
+      assert.equal(wasWaiting.items[0].shortageQuantity, 1);
+      assert.equal((await orders.get(first.id)).items[0].allocatedQuantity, 1);
+      await orders.move(first.id, {
+        targetColumn: "SHIPPING",
+        targetStatus: "WAITING",
+      });
       await orders.cancel(other.id);
       const restored = await orders.restore(other.id);
       assert.equal(restored.status, "NEW");
       assert.equal(restored.cancelledAt, null);
       await orders.cancel(other.id);
-      await orders.move(first.id, transit);
+      const secondHandoff = await orders.move(first.id, transit);
+      await assert.rejects(
+        orders.move(first.id, {
+          ...back,
+          expectedStatus: "IN_TRANSIT",
+          goodsBackAtShop: true,
+          expectedShippedAt: handed.shipping.shippedAt.toISOString(),
+        }),
+      );
+      const unchanged = await orders.get(first.id);
+      assert.equal(unchanged.status, "IN_TRANSIT");
+      assert.deepEqual(
+        unchanged.shipping?.shippedAt,
+        secondHandoff.shipping?.shippedAt,
+      );
+      assert.equal(unchanged.items[0].allocatedQuantity, 1);
       await orders.move(first.id, {
         targetColumn: "DELIVERED",
         targetStatus: "DELIVERED",
