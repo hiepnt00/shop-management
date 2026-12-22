@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -30,7 +30,7 @@ import { blankLine, LineEditor, type LineInput } from "../components/lines";
 import { Button } from "../components/ui/button";
 import type { Order, Shipping, Status } from "../types";
 import { skuLabel } from "../lib/sku-label";
-import { OrderThumbnail } from "../components/OrderThumbnail";
+import { ProductThumbnail } from "../components/ProductThumbnail";
 import { useOrderDrag } from "./useOrderDrag";
 
 const orderDay = new Intl.DateTimeFormat("vi-VN", {
@@ -325,9 +325,8 @@ function Detail({
               <tr key={i.id || n}>
                 <td>
                   <div className="order-product">
-                    <OrderThumbnail
-                      key={i.sku?.product?.images?.[0]?.publicUrl}
-                      src={i.sku?.product?.images?.[0]?.publicUrl}
+                    <ProductThumbnail
+                      src={i.sku?.images?.[0]?.publicUrl}
                       label={skuLabel(i.sku)}
                     />
                     <span>{skuLabel(i.sku)}</span>
@@ -496,6 +495,18 @@ export function Orders({
                 list.sort(
                   (a, b) => newIds.indexOf(a.id) - newIds.indexOf(b.id),
                 );
+              const insertion = drag.insertion(
+                c.key,
+                list.map((o) => o.id),
+              );
+              const placeholder = insertion && (
+                <div
+                  className="order-drop-placeholder"
+                  data-drop-before={insertion.before ?? ""}
+                  style={{ height: insertion.height }}
+                  aria-hidden="true"
+                />
+              );
               return (
                 <section
                   className={"lane lane-" + j + drag.laneClass(c.key)}
@@ -507,141 +518,151 @@ export function Orders({
                     {c.name}
                     <small>{list.length}</small>
                   </h3>
-                  {!list.length && <p className="lane-empty">Chưa có đơn</p>}
+                  {!list.length && !placeholder && (
+                    <p className="lane-empty">Chưa có đơn</p>
+                  )}
                   {list.map((o) => (
-                    <article
-                      key={o.id}
-                      className={"order-card" + drag.cardClass(o.id)}
-                      data-order-id={o.id}
-                      data-status={o.status}
-                      {...drag.cardProps(o)}
-                    >
-                      <div className="card-head">
-                        <time dateTime={o.orderDate} title="Ngày đặt">
-                          {orderDay.format(new Date(o.orderDate))}
-                        </time>
-                        {j === 0 ? (
-                          <button
-                            aria-label="Đổi trạng thái xác nhận"
-                            className="switch"
-                            role="switch"
-                            aria-checked={o.status === "CONFIRMED"}
-                            disabled={w.isPending}
-                            onClick={() =>
-                              transitionOrder(
-                                w,
-                                o,
-                                o.status === "NEW" ? "CONFIRMED" : "NEW",
-                              )
-                            }
-                          >
-                            {labels[o.status]}
-                          </button>
-                        ) : j === 1 || j === 2 ? (
-                          <button
-                            className="switch"
-                            role="switch"
-                            aria-label={
-                              j === 1
-                                ? "Bàn giao đơn cho vận chuyển"
-                                : "Hoàn thành hoàn hàng"
-                            }
-                            aria-checked={
-                              o.status === "IN_TRANSIT" ||
-                              o.status === "RETURN_COMPLETED"
-                            }
-                            disabled={
-                              w.isPending ||
-                              o.status === "IN_TRANSIT" ||
-                              o.status === "RETURN_COMPLETED"
-                            }
-                            onClick={() => {
-                              if (j === 2) {
-                                setReviewReturn(true);
-                                select(o.id);
-                              } else if (
-                                window.confirm(
-                                  "Đã bàn giao đơn cho đơn vị vận chuyển?",
-                                )
-                              )
-                                transitionOrder(w, o, "IN_TRANSIT");
-                            }}
-                          >
-                            {labels[o.status]}
-                          </button>
-                        ) : (
-                          <span className="tag">{labels[o.status]}</span>
-                        )}
-                      </div>
-                      <button
-                        className="card-main"
-                        onClick={() => select(o.id)}
+                    <Fragment key={o.id}>
+                      {insertion?.before === o.id && placeholder}
+                      <article
+                        className={
+                          "order-card" + drag.cardClass(o.id, !!insertion)
+                        }
+                        data-order-id={o.id}
+                        data-status={o.status}
+                        {...drag.cardProps(o)}
                       >
-                        <strong>{o.customerName}</strong>
-                        <span>{o.phone}</span>
-                        <span className="address">
-                          <MapPin size={13} />
-                          {o.shippingAddress}
-                        </span>
-                        <b>
-                          {money(
-                            o.items.reduce(
-                              (sum, i) => sum + i.quantity * i.unitSalePrice,
-                              0,
-                            ),
+                        <div className="card-head">
+                          <time dateTime={o.orderDate} title="Ngày đặt">
+                            {orderDay.format(new Date(o.orderDate))}
+                          </time>
+                          {j === 0 ? (
+                            <button
+                              aria-label="Đổi trạng thái xác nhận"
+                              className="switch"
+                              role="switch"
+                              aria-checked={o.status === "CONFIRMED"}
+                              disabled={w.isPending}
+                              onClick={() =>
+                                transitionOrder(
+                                  w,
+                                  o,
+                                  o.status === "NEW" ? "CONFIRMED" : "NEW",
+                                )
+                              }
+                            >
+                              {labels[o.status]}
+                            </button>
+                          ) : j === 1 || j === 2 ? (
+                            <button
+                              className="switch"
+                              role="switch"
+                              aria-label={
+                                j === 1
+                                  ? "Bàn giao đơn cho vận chuyển"
+                                  : "Hoàn thành hoàn hàng"
+                              }
+                              aria-checked={
+                                o.status === "IN_TRANSIT" ||
+                                o.status === "RETURN_COMPLETED"
+                              }
+                              disabled={
+                                w.isPending ||
+                                o.status === "IN_TRANSIT" ||
+                                o.status === "RETURN_COMPLETED"
+                              }
+                              onClick={() => {
+                                if (j === 2) {
+                                  setReviewReturn(true);
+                                  select(o.id);
+                                } else if (
+                                  window.confirm(
+                                    "Đã bàn giao đơn cho đơn vị vận chuyển?",
+                                  )
+                                )
+                                  transitionOrder(w, o, "IN_TRANSIT");
+                              }}
+                            >
+                              {labels[o.status]}
+                            </button>
+                          ) : (
+                            <span className="tag">{labels[o.status]}</span>
                           )}
-                        </b>
-                        <span>
-                          {o.items.reduce((sum, i) => sum + i.quantity, 0)} sản
-                          phẩm
-                        </span>
-                      </button>
-                      <div className="card-foot">
-                        <Ready order={o} />
-                        {drag.canDrag(o) && (
-                          <span
-                            className="drag-grip"
-                            title="Kéo để di chuyển đơn"
-                            {...drag.gripProps(o)}
-                          >
-                            <GripVertical size={18} />
-                          </span>
-                        )}
-                      </div>
-                      {j === 0 && newIds.length > 1 && (
-                        <div className="priority">
-                          {[-1, 1].map((delta) => {
-                            const pos = newIds.indexOf(o.id),
-                              dest = pos + delta;
-                            return (
-                              <button
-                                key={delta}
-                                disabled={
-                                  w.isPending ||
-                                  dest < 0 ||
-                                  dest >= newIds.length
-                                }
-                                aria-label={
-                                  delta < 0 ? "Tăng ưu tiên" : "Giảm ưu tiên"
-                                }
-                                onClick={() => {
-                                  const ids = [...newIds];
-                                  [ids[pos], ids[dest]] = [ids[dest], ids[pos]];
-                                  reorder(ids);
-                                }}
-                              >
-                                {delta < 0 ? (
-                                  <ArrowUp size={14} />
-                                ) : (
-                                  <ArrowDown size={14} />
-                                )}
-                              </button>
-                            );
-                          })}
                         </div>
-                      )}
-                    </article>
+                        <button
+                          className="card-main"
+                          onClick={() => select(o.id)}
+                        >
+                          <strong>{o.customerName}</strong>
+                          <span>{o.phone}</span>
+                          <span className="address">
+                            <MapPin size={13} />
+                            {o.shippingAddress}
+                          </span>
+                          <b>
+                            {money(
+                              o.items.reduce(
+                                (sum, i) => sum + i.quantity * i.unitSalePrice,
+                                0,
+                              ),
+                            )}
+                          </b>
+                          <span>
+                            {o.items.reduce((sum, i) => sum + i.quantity, 0)}{" "}
+                            sản phẩm
+                          </span>
+                        </button>
+                        <div className="card-foot">
+                          <Ready order={o} />
+                          {drag.canDrag(o) && (
+                            <span
+                              className="drag-grip"
+                              title="Kéo để di chuyển đơn"
+                              {...drag.gripProps(o)}
+                            >
+                              <GripVertical size={18} />
+                            </span>
+                          )}
+                        </div>
+                        {j === 0 && newIds.length > 1 && (
+                          <div className="priority">
+                            {[-1, 1].map((delta) => {
+                              const pos = newIds.indexOf(o.id),
+                                dest = pos + delta;
+                              return (
+                                <button
+                                  key={delta}
+                                  disabled={
+                                    w.isPending ||
+                                    dest < 0 ||
+                                    dest >= newIds.length
+                                  }
+                                  aria-label={
+                                    delta < 0 ? "Tăng ưu tiên" : "Giảm ưu tiên"
+                                  }
+                                  onClick={() => {
+                                    const ids = [...newIds];
+                                    [ids[pos], ids[dest]] = [
+                                      ids[dest],
+                                      ids[pos],
+                                    ];
+                                    reorder(ids);
+                                  }}
+                                >
+                                  {delta < 0 ? (
+                                    <ArrowUp size={14} />
+                                  ) : (
+                                    <ArrowDown size={14} />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </article>
+                    </Fragment>
                   ))}
+                  {!insertion?.before && placeholder}
                 </section>
               );
             })}
@@ -682,8 +703,7 @@ export function Orders({
                       <td>
                         {canRestore(o.cancelledAt, now) ? (
                           <Button
-                            variant="outline"
-                            className="text-emerald-800 border-emerald-500"
+                            variant="success"
                             disabled={w.isPending}
                             onClick={() =>
                               w.mutate({ path: "/orders/" + o.id + "/restore" })

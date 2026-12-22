@@ -17,12 +17,10 @@ function Trend({
   series,
   field,
   title,
-  color,
 }: {
   series: Series[];
   field: "profit" | "revenue" | "totalExpenses";
   title: string;
-  color: string;
 }) {
   if (!series.length)
     return (
@@ -39,6 +37,7 @@ function Trend({
     y: 108 - ((v - min) * 88) / (max - min || 1),
   }));
   const line = points.map((p) => p.x + "," + p.y).join(" ");
+  const color = `var(--chart-${field === "totalExpenses" ? "expenses" : field})`;
   return (
     <section className="report-panel">
       <h3>{title}</h3>
@@ -55,7 +54,7 @@ function Trend({
             x2="332"
             y1={y}
             y2={y}
-            stroke="#dbe5df"
+            stroke="var(--chart-grid)"
             strokeDasharray="4 4"
           />
         ))}
@@ -144,23 +143,12 @@ export function Dashboard() {
       <Load loading={series.isPending} error={series.error} />
       {series.data && (
         <div className="trends">
-          <Trend
-            series={series.data}
-            field="revenue"
-            title="Doanh thu"
-            color="#167658"
-          />
-          <Trend
-            series={series.data}
-            field="profit"
-            title="Lợi nhuận"
-            color="#35758b"
-          />
+          <Trend series={series.data} field="revenue" title="Doanh thu" />
+          <Trend series={series.data} field="profit" title="Lợi nhuận" />
           <Trend
             series={series.data}
             field="totalExpenses"
             title="Tổng chi phí"
-            color="#ad772e"
           />
         </div>
       )}

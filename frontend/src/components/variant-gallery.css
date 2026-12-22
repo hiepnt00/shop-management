@@ -1,0 +1,14 @@
+.variant-gallery[data-files-over="true"] {
+  outline: 2px dashed var(--drop-border);
+  outline-offset: 4px;
+  border-radius: 7px;
+}
+
+.variant-gallery [data-drop-target="true"] .slot {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.variant-gallery .slot-photo[draggable="true"] .product-thumbnail {
+  cursor: grab;
+}

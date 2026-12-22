@@ -1,220 +1,224 @@
-import { useId, useState } from "react";
-import { ArrowLeft, ArrowRight, ImagePlus, Plus, Trash2 } from "lucide-react";
-import { useList, useRead, useWrite } from "../lib/api";
+import { useEffect, useId, useRef, useState } from "react";
+import { Plus } from "lucide-react";
+import { ApiError, api, useList, useRead, useWrite } from "../lib/api";
 import { Empty, Field, Load, Panel, Save, Table } from "../components/common";
+import { ProductThumbnail } from "../components/ProductThumbnail";
+import {
+  VariantGallery,
+  type GalleryImage,
+} from "../components/VariantGallery";
+import { skuVariantLabel } from "../lib/sku-label";
 import { Button } from "../components/ui/button";
-import type { Product, Sku } from "../types";
+import type { Product, Sku, SkuImage } from "../types";
 
-function Images({ product }: { product: Product }) {
-  const w = useWrite(),
-    images = [...product.images].sort((a, b) => a.position - b.position);
-  const move = (i: number, n: number) => {
-    const ids = images.map((img) => img.id);
-    [ids[n], ids[i]] = [ids[i], ids[n]];
-    w.mutate({
-      method: "PATCH",
-      path: "/products/" + product.id + "/images/reorder",
-      body: { imageIds: ids },
-    });
-  };
-  return (
-    <section>
-      <h3>Ảnh sản phẩm</h3>
-      <p className="muted">Ô đầu tiên là ảnh đại diện.</p>
-      <div className="slots">
-        {Array.from({ length: 5 }, (_, n) => {
-          const img = images.find((x) => x.position === n + 1),
-            idx = images.findIndex((x) => x.position === n + 1);
-          return (
-            <div key={n}>
-              <label className="slot">
-                {img ? (
-                  <img src={img.publicUrl} alt={"Ảnh " + (n + 1)} />
-                ) : (
-                  <ImagePlus size={20} />
-                )}
-                <input
-                  aria-label={"Tải ảnh vào ô " + (n + 1)}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  disabled={w.isPending}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      const data = new FormData();
-                      data.append("position", String(n + 1));
-                      data.append("file", f);
-                      w.mutate({
-                        path: "/products/" + product.id + "/images",
-                        body: data,
-                      });
-                    }
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              {img && (
-                <div className="image-actions">
-                  <button
-                    disabled={w.isPending || idx === 0}
-                    aria-label="Dời ảnh trước"
-                    onClick={() => move(idx, idx - 1)}
-                  >
-                    <ArrowLeft size={13} />
-                  </button>
-                  <button
-                    aria-label="Xóa ảnh"
-                    disabled={w.isPending}
-                    onClick={() =>
-                      w.mutate({
-                        path: "/products/" + product.id + "/images/" + img.id,
-                        method: "DELETE",
-                      })
-                    }
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                  <button
-                    disabled={w.isPending || idx === images.length - 1}
-                    aria-label="Dời ảnh sau"
-                    onClick={() => move(idx, idx + 1)}
-                  >
-                    <ArrowRight size={13} />
-                  </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <Load loading={w.isPending} error={w.error} />
-    </section>
-  );
-}
 type Variant = Pick<Sku, "color" | "size" | "defaultSalePrice"> & {
+  key: string;
   id?: string;
+  images: GalleryImage[];
+  originalImages?: SkuImage[];
+  galleryChanged?: boolean;
 };
-const variant = (): Variant => ({
+const variant = (key: string): Variant => ({
+  key,
   color: "",
   size: "",
   defaultSalePrice: 0,
+  images: [],
 });
+
+type StagedFiles = WeakMap<File, { token: string; expiresAt: number }>;
+
+async function prepareVariant(variant: Variant, staged: StagedFiles) {
+  const { id, color, size, defaultSalePrice, images, originalImages } = variant;
+  const fields = { id, color, size, defaultSalePrice };
+  if (!variant.galleryChanged) return fields;
+  const gallery = [];
+  for (const image of images) {
+    if ("existing" in image) {
+      gallery.push({ position: image.position, imageId: image.existing.id });
+    } else {
+      let entry = staged.get(image.file);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        const body = new FormData();
+        body.set("file", image.file);
+        const { uploadToken } = await api<{ uploadToken: string }>(
+          "/product-image-staging",
+          "POST",
+          body,
+        );
+        entry = { token: uploadToken, expiresAt: Date.now() + 59 * 60_000 };
+        staged.set(image.file, entry);
+      }
+      gallery.push({ position: image.position, uploadToken: entry.token });
+    }
+  }
+  return { ...fields, images: gallery, expectedImages: originalImages };
+}
+
 function Form({ product, close }: { product?: Product; close: () => void }) {
   const formId = useId();
+  const nextKey = useRef(0);
+  const staged = useRef<StagedFiles>(new WeakMap());
   const [name, setName] = useState(product?.name || ""),
     [category, setCategory] = useState(product?.category || ""),
     [url, setUrl] = useState(product?.productUrl || "");
-  const [variants, setVariants] = useState<Variant[]>(
-    product?.skus?.length ? product.skus : [variant()],
+  const [variants, setVariants] = useState<Variant[]>(() =>
+    product?.skus.length
+      ? product.skus.map((sku) => ({
+          ...sku,
+          key: sku.id,
+          originalImages: sku.images ?? [],
+          images: (sku.images ?? []).map((existing) => ({
+            position: existing.position,
+            existing,
+          })),
+        }))
+      : [variant("new-0")],
   );
   const w = useWrite(close),
     del = useWrite(close);
-  const field = (i: number, key: keyof Variant, val: string | number) =>
-    setVariants(variants.map((v, n) => (i === n ? { ...v, [key]: val } : v)));
+  const update = (key: string, values: Partial<Variant>) =>
+    setVariants((entries) =>
+      entries.map((entry) =>
+        entry.key === key ? { ...entry, ...values } : entry,
+      ),
+    );
+  const busy = w.isPending || del.isPending;
   return (
     <Panel
       title={product ? "Sửa sản phẩm" : "Thêm sản phẩm"}
-      onClose={close}
-      footer={<Save form={formId} busy={w.isPending} />}
+      preventFileDrop
+      onClose={() => {
+        if (!busy) close();
+      }}
+      footer={<Save form={formId} busy={busy} />}
     >
       <form
         id={formId}
         onSubmit={(e) => {
           e.preventDefault();
-          w.mutate({
-            path: product ? "/products/" + product.id : "/products",
-            method: product ? "PATCH" : "POST",
-            body: {
-              name,
-              category,
-              productUrl: url || null,
-              skus: variants.map(({ id, color, size, defaultSalePrice }) => ({
-                id,
-                color,
-                size,
-                defaultSalePrice,
-              })),
+          w.mutate(
+            {
+              path: product ? "/products/" + product.id : "/products",
+              method: product ? "PATCH" : "POST",
+              prepareBody: async () => {
+                const skus = [];
+                for (const entry of variants)
+                  skus.push(await prepareVariant(entry, staged.current));
+                return { name, category, productUrl: url || null, skus };
+              },
             },
-          });
+            {
+              onError(error) {
+                if (
+                  error instanceof ApiError &&
+                  error.code === "IMAGE_UPLOAD_UNAVAILABLE"
+                )
+                  staged.current = new WeakMap();
+              },
+            },
+          );
         }}
       >
-        <Field label="Tên sản phẩm" required value={name} change={setName} />
-        <Field label="Danh mục" value={category} change={setCategory} />
-        <Field
-          label="Liên kết sản phẩm"
-          type="url"
-          value={url}
-          change={setUrl}
-        />
-        <h3>Biến thể</h3>
-        {variants.map((v, i) => (
-          <div className="line" key={v.id || i}>
-            <div className="fields">
-              <Field
-                label="Màu"
-                value={v.color || ""}
-                change={(val) => field(i, "color", val)}
+        <fieldset className="catalog-fields" disabled={busy}>
+          <Field label="Tên sản phẩm" required value={name} change={setName} />
+          <Field label="Danh mục" value={category} change={setCategory} />
+          <Field
+            label="Liên kết sản phẩm"
+            type="url"
+            value={url}
+            change={setUrl}
+          />
+          <h3>Biến thể</h3>
+          <p className="muted">
+            Ảnh đầu tiên của mỗi biến thể là ảnh đại diện. Ảnh được lưu cùng sản
+            phẩm.
+          </p>
+          {variants.map((v) => (
+            <div className="line variant-editor" key={v.key}>
+              <div className="fields">
+                <Field
+                  label="Màu"
+                  value={v.color || ""}
+                  change={(color) => update(v.key, { color })}
+                />
+                <Field
+                  label="Kích cỡ"
+                  value={v.size || ""}
+                  change={(size) => update(v.key, { size })}
+                />
+                <Field
+                  label="Giá bán (₫)"
+                  type="number"
+                  min={0}
+                  value={v.defaultSalePrice ?? 0}
+                  change={(val) =>
+                    update(v.key, { defaultSalePrice: Number(val) })
+                  }
+                />
+              </div>
+              <VariantGallery
+                images={v.images}
+                label={skuVariantLabel(v)}
+                disabled={busy}
+                onChange={(images) =>
+                  update(v.key, { images, galleryChanged: true })
+                }
               />
-              <Field
-                label="Kích cỡ"
-                value={v.size || ""}
-                change={(val) => field(i, "size", val)}
-              />
-              <Field
-                label="Giá bán (₫)"
-                type="number"
-                min={0}
-                value={v.defaultSalePrice ?? 0}
-                change={(val) => field(i, "defaultSalePrice", Number(val))}
-              />
+              {!v.id && variants.length > 1 && (
+                <Button
+                  variant="ghost"
+                  onClick={() =>
+                    setVariants(variants.filter((entry) => entry.key !== v.key))
+                  }
+                >
+                  Bỏ biến thể
+                </Button>
+              )}
             </div>
-            {!v.id && variants.length > 1 && (
-              <Button
-                variant="ghost"
-                onClick={() => setVariants(variants.filter((_, n) => n !== i))}
-              >
-                Bỏ biến thể
-              </Button>
-            )}
-          </div>
-        ))}
-        <Button
-          variant="outline"
-          onClick={() => setVariants([...variants, variant()])}
-        >
-          <Plus size={15} />
-          Thêm biến thể
-        </Button>
+          ))}
+          <Button
+            variant="outline"
+            onClick={() =>
+              setVariants([...variants, variant("new-" + ++nextKey.current)])
+            }
+          >
+            <Plus size={15} />
+            Thêm biến thể
+          </Button>
+        </fieldset>
         <Load loading={false} error={w.error || del.error} />
       </form>
       {product && (
-        <>
-          <Images product={product} />
-          <Button
-            variant="danger"
-            disabled={del.isPending}
-            onClick={() => {
-              if (window.confirm("Ẩn sản phẩm khỏi danh mục đang bán?"))
-                del.mutate({
-                  path: "/products/" + product.id,
-                  method: "DELETE",
-                });
-            }}
-          >
-            Xóa sản phẩm
-          </Button>
-        </>
+        <Button
+          variant="danger"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm("Ẩn sản phẩm khỏi danh mục đang bán?"))
+              del.mutate({
+                path: "/products/" + product.id,
+                method: "DELETE",
+              });
+          }}
+        >
+          Xóa sản phẩm
+        </Button>
       )}
     </Panel>
   );
 }
 function Edit({ id, close }: { id: string; close: () => void }) {
-  const q = useRead<Product>("/products/" + id);
-  return q.data ? (
-    <Form product={q.data} close={close} />
+  const q = useRead<Product>("/products/" + id, true);
+  const [initial, setInitial] = useState<Product>();
+  useEffect(() => {
+    if (q.isFetchedAfterMount && q.isSuccess)
+      setInitial((current) => current ?? q.data);
+  }, [q.data, q.isFetchedAfterMount, q.isSuccess]);
+  return initial ? (
+    <Form product={initial} close={close} />
   ) : (
-    <Panel title="Sản phẩm" onClose={close}>
-      <Load loading={q.isPending} error={q.error} />
+    <Panel title="Sản phẩm" onClose={close} preventFileDrop>
+      <Load loading={!q.error} error={q.error} />
     </Panel>
   );
 }
@@ -248,9 +252,10 @@ export function Catalog() {
             <tr key={p.id}>
               <td>
                 <div className="flex gap-3 items-center">
-                  {p.images?.[0] && (
-                    <img className="thumb" src={p.images[0].publicUrl} alt="" />
-                  )}
+                  <ProductThumbnail
+                    src={p.skus[0]?.images?.[0]?.publicUrl}
+                    label={p.name}
+                  />
                   <b>{p.name}</b>
                 </div>
               </td>

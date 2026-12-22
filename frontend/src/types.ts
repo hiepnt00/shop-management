@@ -4,9 +4,10 @@ export interface Sku {
   defaultSalePrice?: number;
   color?: string;
   size?: string;
-  product?: { name: string; code: string; images?: ProductImage[] };
+  product?: { name: string; code: string };
+  images?: SkuImage[];
 }
-export interface ProductImage {
+export interface SkuImage {
   id: string;
   position: number;
   publicUrl: string;
@@ -18,7 +19,6 @@ export interface Product {
   category?: string;
   productUrl?: string;
   skus: Sku[];
-  images: ProductImage[];
 }
 export interface OrderLine {
   id?: string;

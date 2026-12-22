@@ -2,11 +2,19 @@
 
 Desktop-first application optimized for frequent order operations.
 
-## Create and edit drawers
+The top-right theme selector offers green, dark, blue and amber/brown. The
+same palette applies to login and all workspace views. The browser retains
+the selection across reloads and sign-in. Order status colors remain
+distinct in each palette.
 
-The drawer body scrolls between its title and the Save button. Field groups,
-line items and the five product image slots wrap to fit the drawer width.
-Product image actions and product deletion remain separate from form submission.
+## Create and edit modals
+
+Modals center in the viewport with a small backdrop margin on narrow phones. The content
+scrolls between the title and Save button. The close button, Escape, or clicking
+the backdrop closes the active modal. Field groups, line items and the five
+image slots wrap to fit the available width.
+Variant image changes are submitted with the product form. Product deletion
+has its own action.
 
 ## Sidebar
 - Dashboard
@@ -39,9 +47,14 @@ Four columns:
 3. Hoàn hàng — Đang hoàn / Hoàn thành công.
 4. Giao thành công — single state.
 
-Drop a card onto a destination column to perform an allowed transition, including on empty space. Only New supports manual ordering inside a column. Dropping a Shipping order into New always appends it at the bottom, regardless of the drop position. Prompt for confirmation that the goods are back at the shop if the order is In Transit. The detail drawer provides the same transitions using buttons.
+Drop a card onto a destination column to perform an allowed transition, including on empty space. Only New supports manual ordering inside a column. Dropping a Shipping order into New always appends it at the bottom, regardless of the drop position. Prompt for confirmation that the goods are back at the shop if the order is In Transit. The detail modal provides the same transitions using buttons.
 
-Card shows recipient name prominently, phone, address, item quantity, amount and stock readiness. Applicable substatuses use a small switch. Clicking opens a detail drawer with customer info, item lines/prices, allocation/shortage, shipping/COD and permitted actions.
+While dragging over a valid destination, an empty dashed placeholder reserves
+the dragged card's height at its actual destination. Cards below the placeholder
+move down. Returning an order to New shows the placeholder at the bottom even
+when hovering over the column heading.
+
+Card shows recipient name prominently, phone, address, item quantity, amount and stock readiness. A strong colored border and the upper-right status label distinguish each status. Applicable substatuses use a small switch. Clicking opens a detail modal with customer info, item lines/prices, the SKU image, allocation/shortage, shipping/COD and permitted actions.
 
 Do not show order status history timeline.
 
@@ -49,7 +62,18 @@ Do not show order status history timeline.
 Separate table, not Kanban. Search order code, customer name, phone; filter cancellation date. Within 24h show green border/status and enabled Restore. After expiry disable Restore and explain a new order is required.
 
 ## Products
-Product list/search, create/edit, variant editor, five square image slots, first image representative, soft delete. Deleted product excluded from active selectors but visible historically.
+Product list/search, create/edit, variant editor and soft delete. Each variant form
+contains five image slots and a multi-file picker. New and existing variants
+support image selection, preview, replacement, reorder and removal before
+submitting. Drop files into a variant's gallery to add them in selection order
+and drag thumbnails within that gallery to reorder them. Images occupy the
+first available slots without gaps, and the first image represents the SKU.
+The Save button applies product, variant and photo changes together.
+The product list shows the first image of the first listed variant. Hovering
+over any product thumbnail shows a larger preview. Clicking or tapping the
+thumbnail opens an image-only modal with its own close button and backdrop.
+Deleted products remain visible in historical records and are excluded from new
+selections.
 
 ## Purchasing
 Receipt list and form. Supplier text, multiple SKU lines, ordered quantity, actual received quantity and unit cost. Confirm once. Editing a confirmed receipt should warn that historical FIFO COGS/profit may recalculate.

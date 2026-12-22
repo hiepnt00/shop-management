@@ -36,12 +36,17 @@ import { store, views, navigate, notify, type State } from "./store";
 import { api, ApiError, useRead } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { Load } from "./components/common";
+import { ThemePicker, type ThemePickerProps } from "./components/ThemePicker";
 import { Catalog } from "./features/catalog";
 import { Inventory, Receipts } from "./features/stock";
 import { Orders } from "./features/orders";
 import { Expenses, Dashboard } from "./features/reporting";
 import type { User } from "./types";
+import { applyTheme, readTheme, saveTheme, type Theme } from "./lib/theme";
 import "./styles.css";
+
+const initialTheme = readTheme();
+applyTheme(initialTheme);
 const icons = [
   LayoutDashboard,
   ClipboardList,
@@ -70,7 +75,7 @@ function Brand() {
     </div>
   );
 }
-function Login() {
+function Login(themePicker: ThemePickerProps) {
   const [username, user] = useState(""),
     [password, pass] = useState(""),
     [reveal, setReveal] = useState(false);
@@ -84,6 +89,9 @@ function Login() {
   });
   return (
     <main className="login">
+      <div className="login-controls">
+        <ThemePicker {...themePicker} />
+      </div>
       <section className="login-art" aria-hidden="true">
         <div className="warehouse">
           <span />
@@ -145,7 +153,10 @@ function Login() {
     </main>
   );
 }
-function Console({ account }: { account: User }) {
+function Console({
+  account,
+  ...themePicker
+}: { account: User } & ThemePickerProps) {
   const view = useSelector((s: State) => s.ui.view),
     toast = useSelector((s: State) => s.ui.toast),
     dispatch = useDispatch(),
@@ -222,7 +233,7 @@ function Console({ account }: { account: User }) {
       </aside>
       <main className="workspace">
         <header>
-          <div>
+          <div className="header-location">
             <button
               className="menu-button"
               aria-label="Mở trình đơn"
@@ -230,15 +241,18 @@ function Console({ account }: { account: User }) {
             >
               {menu ? <PanelLeftClose size={20} /> : <Menu size={20} />}
             </button>
-            <Store size={16} />
-            <span>Cửa hàng</span>
-            <ChevronRight size={14} />
+            <Store className="breadcrumb-prefix" size={16} />
+            <span className="breadcrumb-prefix">Cửa hàng</span>
+            <ChevronRight className="breadcrumb-prefix" size={14} />
             <b>{view}</b>
           </div>
-          <span className="date">
-            <CalendarDays size={15} />
-            {date}
-          </span>
+          <div className="header-actions">
+            <span className="date">
+              <CalendarDays size={15} />
+              {date}
+            </span>
+            <ThemePicker {...themePicker} />
+          </div>
         </header>
         <div className="content">
           <div className="page-title">
@@ -294,6 +308,11 @@ function Console({ account }: { account: User }) {
   );
 }
 function App() {
+  const [theme, setTheme] = useState(initialTheme);
+  function onThemeChange(next: Theme) {
+    saveTheme(next);
+    setTheme(next);
+  }
   const q = useRead<User>("/auth/me");
   useEffect(() => {
     const lost = () => {
@@ -305,8 +324,12 @@ function App() {
     window.addEventListener("session-expired", lost);
     return () => window.removeEventListener("session-expired", lost);
   }, [q.refetch]);
-  if (q.error instanceof ApiError && q.error.status === 401) return <Login />;
-  if (q.data) return <Console account={q.data} />;
+  if (q.error instanceof ApiError && q.error.status === 401)
+    return <Login theme={theme} onThemeChange={onThemeChange} />;
+  if (q.data)
+    return (
+      <Console account={q.data} theme={theme} onThemeChange={onThemeChange} />
+    );
   return (
     <div className="startup">
       <Brand />

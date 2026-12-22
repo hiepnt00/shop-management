@@ -7,10 +7,14 @@ const variants = cva(
   {
     variants: {
       variant: {
-        default: "bg-emerald-900 text-white hover:bg-emerald-800",
-        outline: "bg-white border border-slate-300 hover:bg-slate-50",
-        ghost: "hover:bg-slate-100",
-        danger: "bg-rose-50 text-rose-800",
+        default:
+          "bg-[var(--accent)] text-[color:var(--accent-text)] hover:bg-[var(--accent-hover)]",
+        outline:
+          "border border-[color:var(--control-border)] bg-[var(--surface)] hover:bg-[var(--hover)]",
+        ghost: "hover:bg-[var(--hover)]",
+        danger: "bg-[var(--danger-bg)] text-[color:var(--danger-text)]",
+        success:
+          "border border-[color:var(--success-border)] bg-[var(--surface)] text-[color:var(--success-text)] hover:bg-[var(--success-bg)]",
       },
     },
     defaultVariants: { variant: "default" },

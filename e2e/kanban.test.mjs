@@ -71,6 +71,43 @@ test(
         await page.getByLabel("Tìm đơn hàng").fill(code);
         await card(a).waitFor();
       }
+      async function dropIntoGap(o, point, destination, before) {
+        await card(o).scrollIntoViewIfNeeded();
+        const from = await card(o).boundingBox();
+        const gap = lane(destination).locator(".order-drop-placeholder");
+        await page.mouse.move(from.x + from.width / 2, from.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(point.x, point.y, { steps: 12 });
+        await page.mouse.move(point.x + 1, point.y);
+        await gap.waitFor();
+        const bounds = await gap.boundingBox();
+        assert.ok(Math.abs(bounds.height - from.height) <= 1);
+        assert.equal(await gap.innerText(), "");
+        assert.equal(
+          await gap.evaluate((el) => getComputedStyle(el).borderStyle),
+          "dashed",
+        );
+        assert.equal(
+          await gap.evaluate(
+            (el) => el.nextElementSibling?.dataset.orderId ?? null,
+          ),
+          before,
+        );
+        if (before) {
+          const next = await lane(destination)
+            .locator('[data-order-id="' + before + '"]')
+            .boundingBox();
+          assert.ok(next.y >= bounds.y + bounds.height);
+        }
+        await page.mouse.move(
+          bounds.x + bounds.width / 2,
+          bounds.y + bounds.height / 2,
+        );
+        assert.equal((await gap.boundingBox()).y, bounds.y);
+        await page.mouse.up();
+        await gap.waitFor({ state: "detached" });
+        return bounds.y;
+      }
       async function drop(o, to) {
         await page
           .locator(
@@ -82,7 +119,17 @@ test(
             r.url().endsWith("/orders/" + o.id + "/transition") &&
             r.request().method() === "POST",
         );
-        await card(o).dragTo(lane(to).locator("h3"));
+        if (to === "NEW") {
+          const header = await lane("NEW").locator("h3").boundingBox();
+          await dropIntoGap(
+            o,
+            { x: header.x + 15, y: header.y + 8 },
+            "NEW",
+            null,
+          );
+        } else {
+          await card(o).dragTo(lane(to).locator("h3"));
+        }
         assert.ok((await response).ok());
         await laneCard(to, o).waitFor();
       }
@@ -92,12 +139,37 @@ test(
           r.url().endsWith("/orders/reorder-new") &&
           r.request().method() === "POST",
       );
-      await card(b).dragTo(card(a), { targetPosition: { x: 15, y: 4 } });
+      const first = await card(a).boundingBox();
+      await dropIntoGap(b, { x: first.x + 15, y: first.y + 4 }, "NEW", a.id);
       assert.ok((await reorder).ok());
       assert.ok(
         (await state(b)).newColumnSortOrder <
           (await state(a)).newColumnSortOrder,
       );
+      async function moveToBottom(source, previous) {
+        const last = await card(previous).boundingBox();
+        const saved = page.waitForResponse((r) =>
+          r.url().endsWith("/orders/reorder-new"),
+        );
+        const previewY = await dropIntoGap(
+          source,
+          { x: last.x + 15, y: last.y + last.height - 6 },
+          "NEW",
+          null,
+        );
+        assert.ok((await saved).ok());
+        await page.waitForFunction(
+          ({ current, prior }) =>
+            document.querySelector('[data-order-id="' + current + '"]')
+              ?.previousElementSibling?.dataset.orderId === prior,
+          { current: source.id, prior: previous.id },
+        );
+        assert.ok(
+          Math.abs((await card(source).boundingBox()).y - previewY) <= 1,
+        );
+      }
+      await moveToBottom(b, a);
+      await moveToBottom(a, b);
       await drop(a, "SHIPPING");
       assert.equal((await state(a)).status, "WAITING");
       await drop(a, "NEW");
@@ -158,6 +230,7 @@ test(
       await send("touchStart", [{ x, y }]);
       for (let n = 1; n <= 8; n++)
         await send("touchMove", [{ x: x + ((end - x) * n) / 8, y }]);
+      await lane("SHIPPING").locator(".order-drop-placeholder").waitFor();
       await send("touchEnd", []);
       assert.ok((await transition).ok());
       await laneCard("SHIPPING", b).waitFor();

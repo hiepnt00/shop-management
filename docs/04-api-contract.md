@@ -24,16 +24,32 @@ Base path: `/api/v1`. JSON. UUIDs. ISO-8601 timestamps. VND amounts as integers.
 |---|---|---|
 | GET | `/products` | Search/list/filter |
 | POST | `/products` | Create product and variants |
+| POST | `/product-image-staging` | Validate and stage one multipart `file`, returning an upload token |
 | GET | `/products/:id` | Detail |
 | PATCH | `/products/:id` | Update |
 | DELETE | `/products/:id` | Soft delete |
-| POST | `/products/:id/images` | Upload |
-| PATCH | `/products/:id/images/reorder` | Reorder |
-| DELETE | `/products/:id/images/:imageId` | Remove |
+| POST | `/skus/:id/images` | Upload or replace in a SKU's gallery |
+| PATCH | `/skus/:id/images/reorder` | Reorder all images of one SKU |
+| DELETE | `/skus/:id/images/:imageId` | Remove from the specified SKU |
+| GET | `/product-images/:key` | Read an image with an active file reference |
 | GET | `/skus` | Active SKU selector |
 | PATCH | `/skus/:id` | Update SKU |
 
+Product responses include `skus[].images`, ordered by slot. Order and receipt
+lines include only the primary image of the selected SKU. Image uploads use the
+multipart `file` field and optional `position` (1–5). Without a position, the
+server uses the first free slot. Reordering takes every image ID for the SKU.
 Deleted products remain readable historically but are excluded from new selectors.
+
+For product create or edit, an optional `skus[].images` array specifies the
+SKU's complete gallery. Each entry has a position from 1–5 and either a saved
+`imageId` from that SKU or a single-use `uploadToken`. Omitting the array keeps
+the existing gallery. An empty array clears it. For an edit, the form sends
+`expectedImages` with the original IDs, URLs and positions to guard against
+concurrent image changes. The product, SKU and image association changes commit
+together. Unused staged files expire after one hour and are cleaned up.
+Staging reserves free space on the shared image volume and bounds the number of
+pending uploads. Product create and update requests accept up to 2 MiB of JSON.
 
 ## Purchase receipts
 | Method | Path | Purpose |

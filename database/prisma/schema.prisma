@@ -36,7 +36,6 @@ model Product {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   skus Sku[]
-  images ProductImage[]
 }
 
 model Sku {
@@ -49,6 +48,7 @@ model Sku {
   size String @default("")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  images SkuImage[]
   lines PurchaseReceiptLine[]
   items SalesOrderItem[]
   lots StockLot[]
@@ -56,16 +56,16 @@ model Sku {
   @@unique([productId, color, size])
 }
 
-model ProductImage {
+model SkuImage {
   id String @id @default(uuid())
-  productId String
-  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  skuId String
+  sku Sku @relation(fields: [skuId], references: [id], onDelete: Restrict)
   storageKey String
   publicUrl String
   position Int
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  @@unique([productId, position])
+  @@unique([skuId, position])
   @@index([storageKey])
 }
 

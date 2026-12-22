@@ -62,7 +62,7 @@ Recalculation must be atomic from the user's perspective. For larger datasets, c
 Do not merge these into one opaque algorithm.
 
 ## File storage
-Use persistent local storage behind an abstraction so object storage can be added later. DB stores storage key and metadata. Validate MIME type, extension, size and decoded image. Limit five images. Update DB first, delete old unreferenced file after commit. Failed cleanup must be retryable.
+Use persistent local storage behind an abstraction so object storage can be added later. DB stores storage key and metadata. Validate MIME type, extension, size and decoded image. Limit five images per SKU. Update DB first, then delete the old file after commit if no SKU still references it. Failed cleanup must be retryable.
 
 ## Security
 - Login required for protected APIs.

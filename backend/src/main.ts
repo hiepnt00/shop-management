@@ -3,12 +3,13 @@ import {
   Controller,
   Get,
   Module,
+  PayloadTooLargeException,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { randomUUID } from "node:crypto";
-import type { NextFunction, Request, Response } from "express";
+import { json, type NextFunction, type Request, type Response } from "express";
 import { AuthModule, Public } from "./auth/auth.module";
 import { DatabaseModule, PrismaService } from "./common/prisma.service";
 import { ApiErrorFilter } from "./common/api-error.filter";
@@ -67,6 +68,28 @@ async function main() {
     origin,
     credentials: true,
     allowedHeaders: ["Content-Type", "X-Requested-With"],
+  });
+  const catalogJson = json({ limit: "2mb" });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const productWrite =
+      (req.method === "POST" && /^\/api\/v1\/products\/?$/i.test(req.path)) ||
+      (req.method === "PATCH" &&
+        /^\/api\/v1\/products\/[^/]+\/?$/i.test(req.path));
+    if (productWrite) {
+      return catalogJson(req, res, (error?: unknown) => {
+        if (
+          error &&
+          typeof error === "object" &&
+          "type" in error &&
+          error.type === "entity.too.large"
+        )
+          return next(
+            new PayloadTooLargeException("Product request exceeds 2 MiB."),
+          );
+        next(error);
+      });
+    }
+    next();
   });
   app.useGlobalFilters(new ApiErrorFilter());
   app.enableShutdownHooks();

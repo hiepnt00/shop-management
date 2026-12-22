@@ -12,7 +12,7 @@ Acceptance: clone/configure/start; frontend reaches API health; DB persists.
 ## Phase 1 — Auth and catalog
 - Login/logout/me; idempotent first-user bootstrap.
 - Products, SKUs, soft delete.
-- Five image slots and ordering.
+- Five image slots and ordering per SKU.
 Acceptance: password hashed; historical refs survive soft delete; deleted SKUs excluded from new selectors.
 
 ## Phase 2 — Purchasing and inventory core
@@ -24,7 +24,7 @@ Acceptance: only actual received quantity enters stock; FIFO and order priority 
 ## Phase 3 — Orders and shipping
 - Order CRUD, one-to-one shipping creation.
 - Kanban state machine and New-column reorder.
-- Drawer detail and manual shipping/COD.
+- Detail modal and manual shipping/COD.
 - Full allocation required for In Transit/Delivered.
 Acceptance: invalid transitions rejected server-side; concurrent allocation cannot over-allocate.
 

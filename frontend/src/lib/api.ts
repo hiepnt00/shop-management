@@ -11,7 +11,15 @@ const errorLabels: Record<string, string> = {
   RECEIPT_ALREADY_CONFIRMED: "Phiếu nhập đã được xác nhận.",
   CONCURRENT_INVENTORY_UPDATE:
     "Dữ liệu kho đã thay đổi. Tải lại trang trước khi thử lại.",
-  IMAGE_LIMIT_EXCEEDED: "Mỗi sản phẩm có tối đa 5 ảnh.",
+  IMAGE_LIMIT_EXCEEDED: "Mỗi biến thể có tối đa 5 ảnh.",
+  IMAGE_UPLOAD_UNAVAILABLE:
+    "Ảnh tạm không còn sẵn sàng. Bấm Lưu lại để tải lại ảnh.",
+  IMAGE_STAGING_LIMIT_EXCEEDED:
+    "Đang có quá nhiều ảnh tạm. Hãy thử lại sau khi hệ thống dọn bớt ảnh tạm.",
+  IMAGE_STORAGE_INSUFFICIENT:
+    "Ổ lưu ảnh sắp hết dung lượng. Cần giải phóng dung lượng trước khi tải thêm ảnh.",
+  IMAGE_GALLERY_CHANGED:
+    "Ảnh của biến thể đã thay đổi. Mở lại sản phẩm để tải thư viện mới nhất.",
   UPLOAD_TOO_LARGE: "Dung lượng ảnh vượt giới hạn.",
   RATE_LIMIT_EXCEEDED: "Bạn đã thử nhiều lần. Vui lòng thử lại sau.",
   CONFLICT: "Thông tin bị trùng hoặc đã được thay đổi.",
@@ -20,6 +28,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -57,15 +66,17 @@ export async function api<T>(
         : errorLabels[payload?.code] ||
           message ||
           `Lỗi máy chủ (${response.status})`,
+      payload?.code,
     );
   }
   return payload?.data ?? payload;
 }
-export function useRead<T>(path: string) {
+export function useRead<T>(path: string, refreshOnMount = false) {
   return useQuery({
     queryKey: [path],
     queryFn: () => api<T>(path),
     retry: false,
+    refetchOnMount: refreshOnMount ? "always" : undefined,
   });
 }
 interface Page<T> {
@@ -103,11 +114,16 @@ export function useWrite(onDone?: () => void) {
       path,
       method = "POST",
       body,
+      prepareBody,
     }: {
       path: string;
       method?: string;
       body?: unknown;
-    }) => api(path, method, body),
+      prepareBody?: () => Promise<unknown>;
+    }) =>
+      prepareBody
+        ? prepareBody().then((prepared) => api(path, method, prepared))
+        : api(path, method, body),
     onSuccess: async () => {
       await client.invalidateQueries();
       store.dispatch(notify({ text: "Đã lưu thay đổi.", error: false }));

@@ -1,8 +1,10 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, statfs, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import sharp from "sharp";
+
+const stagingDiskReserve = 256n * 1024n * 1024n;
 
 export function maxUploadBytes() {
   const mb = Number(process.env.MAX_PRODUCT_IMAGE_SIZE_MB || 8);
@@ -63,6 +65,13 @@ export class LocalImages {
     if (!/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(key))
       throw new BadRequestException("Invalid image key.");
     return join(this.directory, key);
+  }
+
+  async canStage(bytes: number) {
+    await mkdir(this.directory, { recursive: true });
+    const { bavail, bsize } = await statfs(this.directory, { bigint: true });
+    const neededBlocks = (BigInt(bytes) + bsize - 1n) / bsize;
+    return (bavail - neededBlocks) * bsize >= stagingDiskReserve;
   }
 
   async write(key: string, data: Buffer) {

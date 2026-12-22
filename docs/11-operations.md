@@ -81,4 +81,11 @@ Chạy trên stack thử nghiệm có database riêng. Bài test tạo sản ph�
 SHOP_BROWSER_TEST_URL=http://localhost:18081 node --env-file=.env --test e2e/responsive.test.mjs
 ```
 
-Bài test mở form ở 320×568, 667×375, 820×720 và 1440×900, kiểm tra giới hạn ngang của ô nhập, vị trí nút Lưu, xác thực trường bắt buộc và gửi form sản phẩm qua API thật.
+Bài test mở form ở 320×568, 667×375, 820×720 và 1440×900, kiểm tra vị trí giữa màn hình, bấm nền để đóng, nút Lưu và xác thực trường bắt buộc. Test cũng tải hai ảnh cho hai biến thể, kiểm tra ảnh đại diện ở danh sách sản phẩm và ảnh đúng biến thể trong đơn, rồi mở ảnh lớn bằng chuột, bàn phím và thao tác chạm mô phỏng.
+
+Chạy `node --env-file=.env --test e2e/theme.test.mjs` với cùng cấu hình
+`SHOP_BROWSER_TEST_URL` để kiểm tra bốn theme. Bài test đo tương phản trên các
+thành phần đã render, kiểm tra Tab đến bộ chọn ở 320 px và xác nhận lựa chọn
+được giữ sau khi tải lại hoặc chuyển qua màn hình đăng nhập.
+
+Khi nâng cấp sang ảnh theo biến thể, migration gắn ảnh cũ cho các SKU đã tồn tại của cùng sản phẩm. Mỗi SKU có bản ghi và thứ tự ảnh riêng, còn tệp cũ được dùng chung tới khi không còn SKU tham chiếu. Sao lưu PostgreSQL và volume ảnh trước khi nâng cấp.

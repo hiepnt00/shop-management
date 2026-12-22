@@ -4,9 +4,9 @@ This is the source of truth for product behavior.
 
 ## Products and SKUs
 - Each product color/size combination is an independent SKU with its own stock, purchase lots, FIFO cost and sales quantities.
-- Product supports up to five images; UI always has five square slots. First image is representative.
+- Each SKU supports up to five images in five square slots. Its first saved image is representative. The product list uses the first image of its first listed SKU, ordered by SKU code.
 - Images are stored in file/object storage; DB stores metadata and storage key/URL.
-- No image snapshot on order. Historical orders show the current product image.
+- No image snapshot on order. Historical orders show the current primary image of the exact SKU on each line.
 - Removing/replacing an image deletes the old file after DB update succeeds and only if no other record references it. Failed cleanup must be retryable.
 - Product deletion is soft deletion and allowed even if referenced by open orders or purchase receipts.
 - Deleted products/SKUs remain readable in historical records and usable for recalculation, but are excluded from new transaction selectors.

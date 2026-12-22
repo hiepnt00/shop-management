@@ -13,6 +13,7 @@ type DropSpot = { column: string; before: string | null };
 type Session = Pick<Order, "id" | "status"> & {
   shippedAt?: string | null;
   pointer: number | null;
+  height: number;
 };
 
 function spotAt(
@@ -23,14 +24,17 @@ function spotAt(
   const lane = element?.closest<HTMLElement>("[data-column]");
   if (!lane || !board.contains(lane)) return null;
   const column = lane.dataset.column!;
+  const placeholder = element?.closest<HTMLElement>("[data-drop-before]");
+  if (column === "NEW" && placeholder)
+    return { column, before: placeholder.dataset.dropBefore || null };
   const next =
     column === "NEW" &&
-    Array.from(lane.querySelectorAll<HTMLElement>("[data-order-id]")).find(
-      (card) => {
-        const rect = card.getBoundingClientRect();
-        return y < rect.top + rect.height / 2;
-      },
-    );
+    Array.from(
+      lane.querySelectorAll<HTMLElement>("[data-order-id]:not(.dragging-away)"),
+    ).find((card) => {
+      const rect = card.getBoundingClientRect();
+      return y < rect.top + rect.height / 2;
+    });
   return { column, before: next ? next.dataset.orderId! : null };
 }
 
@@ -56,12 +60,13 @@ export function useOrderDrag(
         : spot,
     );
   }
-  function begin(o: Order, pointer: number | null) {
+  function begin(o: Order, pointer: number | null, height: number) {
     active.current = {
       id: o.id,
       status: o.status,
       shippedAt: o.shipping.shippedAt,
       pointer,
+      height,
     };
     setSession(active.current);
   }
@@ -159,7 +164,12 @@ export function useOrderDrag(
         }
       },
       onDragLeave(e: DragEvent) {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+        if (
+          !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+          !e.currentTarget.contains(
+            document.elementFromPoint(e.clientX, e.clientY),
+          )
+        )
           updateHover(null);
       },
       onDrop(e: DragEvent) {
@@ -178,11 +188,29 @@ export function useOrderDrag(
       if (!session || !accepts(session.status, key)) return "";
       return hover?.column === key ? " drop-active" : " drop-allowed";
     },
-    cardClass(id: string) {
-      if (session?.id === id) return " dragging";
-      return session && newIds.includes(session.id) && hover?.before === id
-        ? " insert-before"
-        : "";
+    cardClass(id: string, hasInsertion: boolean) {
+      if (session?.id !== id) return "";
+      return hasInsertion ? " dragging dragging-away" : " dragging";
+    },
+    insertion(key: string, visible: string[]) {
+      if (!session || hover?.column !== key || !accepts(session.status, key))
+        return null;
+      if (key === "NEW") {
+        if (!newIds.includes(session.id))
+          return { before: null, height: session.height };
+        const unchanged =
+          moveBefore(newIds, session.id, hover.before) === newIds;
+        return unchanged
+          ? null
+          : { before: hover.before, height: session.height };
+      }
+      // These columns keep the server's list order when an order changes status.
+      const index = orders.findIndex((order) => order.id === session.id);
+      const visibleIds = new Set(visible);
+      const next = orders
+        .slice(index + 1)
+        .find((order) => visibleIds.has(order.id));
+      return { before: next?.id ?? null, height: session.height };
     },
     canDrag,
     cardProps(o: Order) {
@@ -193,7 +221,7 @@ export function useOrderDrag(
             e.preventDefault();
             return;
           }
-          begin(o, null);
+          begin(o, null, e.currentTarget.getBoundingClientRect().height);
           e.dataTransfer.effectAllowed = "move";
           e.dataTransfer.setData(orderMime, o.id);
         },
@@ -210,12 +238,14 @@ export function useOrderDrag(
             busy
           )
             return;
+          const card = e.currentTarget.closest("[data-order-id]");
+          if (!card) return;
           e.preventDefault();
           e.currentTarget.setPointerCapture(e.pointerId);
           finger.current = { x: e.clientX, y: e.clientY };
           origin.current = finger.current;
           moved.current = false;
-          begin(o, e.pointerId);
+          begin(o, e.pointerId, card.getBoundingClientRect().height);
         },
         onPointerMove(e: PointerEvent) {
           if (active.current?.pointer === e.pointerId) {

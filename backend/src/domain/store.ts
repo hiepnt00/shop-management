@@ -7,7 +7,8 @@ import { conflict } from "./inputs";
 export type Tx = Prisma.TransactionClient;
 export const withSku = {
   include: {
-    product: { include: { images: { orderBy: { position: "asc" as const } } } },
+    product: true,
+    images: { orderBy: { position: "asc" as const }, take: 1 },
   },
 };
 export const receiptInclude = {

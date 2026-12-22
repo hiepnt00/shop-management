@@ -7,7 +7,7 @@
 - Docker Compose; Ubuntu VPS/Nginx; Git monorepo.
 - No Redis in V1.
 - Independent SKU per color/size.
-- Up to five images; first representative; no image snapshot.
+- Up to five images per SKU. The first saved image is representative, and orders use the selected SKU's current image.
 - Soft-delete product, even while referenced by open transactions.
 - Multi-line receipt, one supplier text, one-time confirmation, editable after receipt, no edit history.
 - FIFO COGS; shortage allowed with temporary zero cost.

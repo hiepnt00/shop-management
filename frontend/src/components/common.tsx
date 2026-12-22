@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { AlertCircle, LoaderCircle, PackageOpen, X } from "lucide-react";
 import { Button } from "./ui/button";
+import { Modal } from "./Modal";
 export function Load({
   loading,
   error,
@@ -38,28 +39,21 @@ export function Panel({
   onClose,
   footer,
   wide = false,
+  preventFileDrop,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
   wide?: boolean;
+  preventFileDrop?: boolean;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = dialog.current;
-    el?.showModal();
-    return () => el?.close();
-  }, []);
   return (
-    <dialog
-      ref={dialog}
-      className={"sheet " + (wide ? "wide" : "")}
-      aria-label={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
+    <Modal
+      className={wide ? "sheet wide" : "sheet"}
+      label={title}
+      onClose={onClose}
+      preventFileDrop={preventFileDrop}
     >
       <div className="sheet-head">
         <h2>{title}</h2>
@@ -69,7 +63,7 @@ export function Panel({
       </div>
       <div className="sheet-body">{children}</div>
       {footer && <div className="form-footer">{footer}</div>}
-    </dialog>
+    </Modal>
   );
 }
 export function Field({

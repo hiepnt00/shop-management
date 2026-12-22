@@ -14,9 +14,9 @@ Proposed technical model. Preserve approved behavior; refine implementation deta
 `id, productId, skuCode(unique), color?, size?, createdAt, updatedAt`
 Unique product/color/size combination. Historical references remain valid after soft deletion. Consider parent-product soft delete cascading to its SKUs as one atomic operation; verify in implementation.
 
-### ProductImage
-`id, productId, storageKey, publicUrl?, position(1..5), createdAt, updatedAt`
-Unique position per product; enforce max five in service/transaction.
+### SkuImage
+`id, skuId, storageKey, publicUrl, position(1..5), createdAt, updatedAt`
+Unique position per SKU, constrained to 1–5. The legacy gallery migration assigns the gallery to each existing SKU by retaining the existing file references. New variants start with empty slots.
 
 ### PurchaseReceipt
 `id, receiptCode(unique), supplierName, status(DRAFT|RECEIVED), orderedAt, receivedAt?, note?, createdAt, updatedAt`
@@ -67,7 +67,7 @@ Use separate enums or one enum as appropriate, preserving behavior.
 erDiagram
  USER ||--o{ SALES_ORDER : manages
  PRODUCT ||--|{ SKU : has
- PRODUCT ||--o{ PRODUCT_IMAGE : displays
+ SKU ||--o{ SKU_IMAGE : displays
  SKU ||--o{ PURCHASE_RECEIPT_LINE : purchased
  PURCHASE_RECEIPT ||--|{ PURCHASE_RECEIPT_LINE : contains
  PURCHASE_RECEIPT_LINE ||--o{ STOCK_LOT : creates
@@ -82,7 +82,7 @@ erDiagram
 ## Constraints and cautions
 - Unique order/product/SKU codes as applicable.
 - Unique shipping record per order.
-- Unique image position per product.
+- Unique image position per SKU.
 - Nonnegative quantities and money where applicable.
 - Receipt receivedQuantity must not exceed orderedQuantity unless user approves over-receipt.
 - `cancelledAt` exists only while currently cancelled; clear on restore.

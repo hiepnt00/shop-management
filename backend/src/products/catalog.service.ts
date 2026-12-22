@@ -1,24 +1,27 @@
-import {
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { PrismaService } from "../common/prisma.service";
 import {
+  type GalleryImage,
   listQuery,
   newProduct,
   productQuery,
   updateProduct,
   variant,
 } from "./catalog-input";
+import { lockProduct, lockSkuProduct } from "./catalog-locks";
+import { ImagesService } from "./images.service";
 
 const relations = {
-  skus: { orderBy: { skuCode: "asc" } },
-  images: {
-    orderBy: { position: "asc" },
-    select: { id: true, position: true, publicUrl: true },
+  skus: {
+    orderBy: { skuCode: "asc" },
+    include: {
+      images: {
+        orderBy: { position: "asc" },
+        select: { id: true, position: true, publicUrl: true },
+      },
+    },
   },
 } satisfies Prisma.ProductInclude;
 
@@ -53,21 +56,20 @@ async function withGeneratedCodes<T>(
   }
 }
 
-export async function lockProduct(tx: Prisma.TransactionClient, id: string) {
-  const [row] = await tx.$queryRaw<
-    { isDeleted: boolean }[]
-  >`SELECT "isDeleted" FROM "Product" WHERE id = ${id} FOR UPDATE`;
-  if (!row) throw new NotFoundException("Product not found.");
-  if (row.isDeleted)
-    throw new ConflictException({
-      code: "PRODUCT_DELETED",
-      message: "This product has been deleted.",
-    });
+function uploadTokens(skus: { images?: GalleryImage[] }[]) {
+  return skus.flatMap(({ images = [] }) =>
+    images.flatMap((image) =>
+      "uploadToken" in image ? [image.uploadToken] : [],
+    ),
+  );
 }
 
 @Injectable()
 export class CatalogService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly images: ImagesService,
+  ) {}
 
   async list(query: unknown) {
     const { q, page, pageSize, includeDeleted } = productQuery.parse(query);
@@ -102,50 +104,87 @@ export class CatalogService {
 
   create(input: unknown) {
     const { skus, ...fields } = newProduct.parse(input);
+    const tokens = uploadTokens(skus);
     return withGeneratedCodes((generate) =>
-      this.db.product.create({
-        data: {
-          ...fields,
-          code: fields.code ?? generate("code"),
-          skus: {
-            create: skus.map((sku) => ({
+      this.db.$transaction(
+        async (tx) => {
+          await this.images.claimStaged(tx, tokens);
+          const variants = skus.map(({ images, ...sku }) => ({
+            images,
+            data: {
               ...sku,
+              id: randomUUID(),
               skuCode: sku.skuCode ?? generate("skuCode"),
-            })),
-          },
+            },
+          }));
+          const product = await tx.product.create({
+            data: {
+              ...fields,
+              code: fields.code ?? generate("code"),
+              skus: { create: variants.map(({ data }) => data) },
+            },
+            select: { id: true },
+          });
+          for (const { data, images } of variants)
+            if (images?.length)
+              await this.images.syncGallery(tx, data.id, images);
+          return tx.product.findUniqueOrThrow({
+            where: { id: product.id },
+            include: relations,
+          });
         },
-        include: relations,
-      }),
+        { timeout: 30000 },
+      ),
     );
   }
 
-  update(id: string, input: unknown) {
+  async update(id: string, input: unknown) {
     const { skus = [], ...fields } = updateProduct.parse(input);
-    return withGeneratedCodes((generate) =>
-      this.db.$transaction(async (tx) => {
-        await lockProduct(tx, id);
-        for (const { id: skuId, ...sku } of skus) {
-          if (skuId)
-            await tx.sku.update({
-              where: { id: skuId, productId: id },
-              data: sku,
-            });
-          else
-            await tx.sku.create({
-              data: {
-                ...sku,
-                productId: id,
-                skuCode: sku.skuCode ?? generate("skuCode"),
-              },
-            });
-        }
-        return tx.product.update({
-          where: { id },
-          data: fields,
-          include: relations,
-        });
-      }),
+    const tokens = uploadTokens(skus);
+    const { product, displaced } = await withGeneratedCodes((generate) =>
+      this.db.$transaction(
+        async (tx) => {
+          await lockProduct(tx, id);
+          await this.images.claimStaged(tx, tokens);
+          const displaced: string[] = [];
+          for (const { id: skuId, images, expectedImages, ...sku } of skus) {
+            const saved = skuId
+              ? await tx.sku.update({
+                  where: { id: skuId, productId: id },
+                  data: sku,
+                  select: { id: true },
+                })
+              : await tx.sku.create({
+                  data: {
+                    ...sku,
+                    productId: id,
+                    skuCode: sku.skuCode ?? generate("skuCode"),
+                  },
+                  select: { id: true },
+                });
+            if (images !== undefined)
+              displaced.push(
+                ...(await this.images.syncGallery(
+                  tx,
+                  saved.id,
+                  images,
+                  expectedImages,
+                )),
+              );
+          }
+          await this.images.enqueueCleanup(tx, displaced);
+          const product = await tx.product.update({
+            where: { id },
+            data: fields,
+            include: relations,
+          });
+          return { product, displaced };
+        },
+        { timeout: 30000 },
+      ),
     );
+    await this.images.cleanupDisplaced(displaced);
+    return product;
   }
 
   async remove(id: string) {
@@ -183,11 +222,7 @@ export class CatalogService {
   async updateSku(id: string, input: unknown) {
     const data = variant.partial().parse(input);
     return this.db.$transaction(async (tx) => {
-      const { productId } = await tx.sku.findUniqueOrThrow({
-        where: { id },
-        select: { productId: true },
-      });
-      await lockProduct(tx, productId);
+      await lockSkuProduct(tx, id);
       return tx.sku.update({ where: { id }, data });
     });
   }

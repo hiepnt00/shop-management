@@ -21,6 +21,14 @@ import { CatalogService } from "./catalog.service";
 import { ImagesService } from "./images.service";
 import { LocalImages, maxUploadBytes } from "./local-images";
 
+const uploadLimits = {
+  files: 1,
+  parts: 3,
+  fields: 1,
+  fieldSize: 16,
+  fileSize: maxUploadBytes(),
+};
+
 @Controller()
 class CatalogController {
   constructor(
@@ -63,18 +71,16 @@ class CatalogController {
     return this.products.updateSku(id, body);
   }
 
-  @Post("products/:id/images")
+  @Post("product-image-staging")
   @UseInterceptors(
-    FileInterceptor("file", {
-      limits: {
-        files: 1,
-        parts: 3,
-        fields: 1,
-        fieldSize: 16,
-        fileSize: maxUploadBytes(),
-      },
-    }),
+    FileInterceptor("file", { limits: { ...uploadLimits, fields: 0 } }),
   )
+  stage(@UploadedFile() file?: Express.Multer.File) {
+    return this.images.stage(file);
+  }
+
+  @Post("skus/:id/images")
+  @UseInterceptors(FileInterceptor("file", { limits: uploadLimits }))
   upload(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() fields: unknown,
@@ -83,12 +89,12 @@ class CatalogController {
     return this.images.upload(id, fields, file);
   }
 
-  @Patch("products/:id/images/reorder")
+  @Patch("skus/:id/images/reorder")
   reorder(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.images.reorder(id, body);
   }
 
-  @Delete("products/:id/images/:imageId")
+  @Delete("skus/:id/images/:imageId")
   @HttpCode(204)
   removeImage(
     @Param("id", ParseUUIDPipe) id: string,

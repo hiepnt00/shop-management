@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#133c34" />
+    <script>
+      try {
+        const theme = localStorage.getItem("shop-theme");
+        if (theme) document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
     <title>Sổ Shop · Quản lý cửa hàng</title>
   </head>
   <body>

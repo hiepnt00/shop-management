@@ -1,0 +1,57 @@
+.workspace header .header-location {
+  min-width: 0;
+}
+.workspace header .header-location b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.header-location > :not(b),
+.header-actions {
+  flex: none;
+}
+.theme-picker {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.theme-picker select {
+  appearance: auto;
+  min-height: 34px;
+  padding: 4px 5px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.theme-picker option {
+  color: var(--text);
+  background: var(--surface);
+}
+.login-controls {
+  position: absolute;
+  inset: 16px 20px auto auto;
+}
+.login {
+  position: relative;
+}
+@media (max-width: 950px) {
+  .workspace .header-actions .date {
+    display: none;
+  }
+}
+@media (max-width: 500px) {
+  .workspace header .header-location > .breadcrumb-prefix {
+    display: none;
+  }
+  .login .login-content {
+    padding-top: 64px;
+  }
+}

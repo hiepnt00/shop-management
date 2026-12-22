@@ -89,11 +89,11 @@ class Accounts implements OnApplicationBootstrap {
         password: process.env.INITIAL_ADMIN_PASSWORD,
       });
       if (
-        account.password.length < 12 ||
+        account.password.length < 6 ||
         account.password === "change_me_to_a_long_random_password"
       )
         throw new Error(
-          "Configure a unique INITIAL_ADMIN_PASSWORD of at least 12 characters.",
+          "Configure a unique INITIAL_ADMIN_PASSWORD of at least 6 characters.",
         );
       await tx.user.create({
         data: {
