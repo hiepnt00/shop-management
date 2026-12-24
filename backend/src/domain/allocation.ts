@@ -16,8 +16,9 @@ const transitions: Record<string, string[]> = {
   CONFIRMED: ["NEW", "WAITING"],
   WAITING: ["IN_TRANSIT", "NEW"],
   IN_TRANSIT: ["DELIVERED", "RETURNING", "NEW"],
-  DELIVERED: ["RETURNING"],
-  RETURNING: ["RETURN_COMPLETED"],
+  DELIVERED: ["WAITING", "RETURNING"],
+  RETURNING: ["RETURN_COMPLETED", "NEW", "WAITING", "IN_TRANSIT", "DELIVERED"],
+  RETURN_COMPLETED: ["NEW", "WAITING", "IN_TRANSIT", "DELIVERED"],
 };
 export function validTransition(current: string, column: string, next: string) {
   return (

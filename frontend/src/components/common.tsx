@@ -39,21 +39,26 @@ export function Panel({
   onClose,
   footer,
   wide = false,
+  compact = false,
   preventFileDrop,
+  toastDialogId,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
   wide?: boolean;
+  compact?: boolean;
   preventFileDrop?: boolean;
+  toastDialogId?: string;
 }) {
   return (
     <Modal
-      className={wide ? "sheet wide" : "sheet"}
+      className={compact ? "sheet compact" : wide ? "sheet wide" : "sheet"}
       label={title}
       onClose={onClose}
       preventFileDrop={preventFileDrop}
+      toastDialogId={toastDialogId}
     >
       <div className="sheet-head">
         <h2>{title}</h2>

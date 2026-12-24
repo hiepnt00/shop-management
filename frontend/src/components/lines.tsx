@@ -13,18 +13,25 @@ export type LineInput = {
   receivedQuantity?: number;
   unitCost?: number;
 };
-export const blankLine = (receipt: boolean): LineInput =>
+export const blankLine = (receipt: boolean, received = false): LineInput =>
   receipt
-    ? { skuId: "", orderedQuantity: 1, receivedQuantity: 0, unitCost: 0 }
+    ? {
+        skuId: "",
+        orderedQuantity: 1,
+        receivedQuantity: received ? 1 : 0,
+        unitCost: 0,
+      }
     : { skuId: "", quantity: 1, unitSalePrice: 0 };
 export function LineEditor({
   rows,
   setRows,
   receipt = false,
+  received = false,
 }: {
   rows: LineInput[];
   setRows: (rows: LineInput[]) => void;
   receipt?: boolean;
+  received?: boolean;
 }) {
   const skus = useList<Sku>("/skus", true);
   const update = (i: number, values: Partial<LineInput>) =>
@@ -69,21 +76,25 @@ export function LineEditor({
             {receipt ? (
               <>
                 <Field
-                  label="SL đặt"
+                  label="Số lượng"
                   type="number"
-                  min={1}
+                  min={received ? 0 : 1}
                   required
-                  value={r.orderedQuantity ?? ""}
-                  change={(v) => update(i, { orderedQuantity: Number(v) })}
-                />
-                <Field
-                  label="Thực nhận"
-                  type="number"
-                  min={0}
-                  max={r.orderedQuantity}
-                  required
-                  value={r.receivedQuantity ?? ""}
-                  change={(v) => update(i, { receivedQuantity: Number(v) })}
+                  value={
+                    (received ? r.receivedQuantity : r.orderedQuantity) ?? ""
+                  }
+                  change={(v) => {
+                    const quantity = Number(v);
+                    update(
+                      i,
+                      received
+                        ? {
+                            orderedQuantity: quantity || r.orderedQuantity || 1,
+                            receivedQuantity: quantity,
+                          }
+                        : { orderedQuantity: quantity },
+                    );
+                  }}
                 />
                 <Field
                   label="Giá nhập (₫)"
@@ -127,7 +138,7 @@ export function LineEditor({
       ))}
       <Button
         variant="outline"
-        onClick={() => setRows([...rows, blankLine(receipt)])}
+        onClick={() => setRows([...rows, blankLine(receipt, received)])}
       >
         <Plus size={15} />
         Thêm dòng

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import {
@@ -26,16 +27,25 @@ import {
   Package,
   PackageX,
   PanelLeftClose,
+  PanelLeftOpen,
   Receipt,
   Store,
   Truck,
   Wallet,
   X,
 } from "lucide-react";
-import { store, views, navigate, notify, type State } from "./store";
+import {
+  store,
+  views,
+  navigate,
+  notify,
+  type State,
+  type Toast,
+} from "./store";
 import { api, ApiError, useRead } from "./lib/api";
 import { Button } from "./components/ui/button";
 import { Load } from "./components/common";
+import { ConfirmProvider } from "./components/ConfirmDialog";
 import { ThemePicker, type ThemePickerProps } from "./components/ThemePicker";
 import { Catalog } from "./features/catalog";
 import { Inventory, Receipts } from "./features/stock";
@@ -71,7 +81,7 @@ function Brand() {
       <span>
         <Store size={22} />
       </span>
-      Sổ Shop
+      <strong className="brand-name">Sổ Shop</strong>
     </div>
   );
 }
@@ -153,15 +163,96 @@ function Login(themePicker: ThemePickerProps) {
     </main>
   );
 }
+function Notification({ toast }: { toast: Toast }) {
+  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
+  const [closing, setClosing] = useState(false);
+  const dispatch = useDispatch();
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setClosing(true), 5000);
+    return () => window.clearTimeout(timeout);
+  }, []);
+  useEffect(() => {
+    if (!closing) return;
+    const timeout = window.setTimeout(() => dispatch(notify(null)), 220);
+    return () => window.clearTimeout(timeout);
+  }, [closing, dispatch]);
+  useLayoutEffect(() => {
+    function updateHost() {
+      const focusedDialog =
+        document.activeElement?.closest<HTMLDialogElement>("dialog:modal");
+      const openDialogs = Array.from(
+        document.querySelectorAll<HTMLDialogElement>("dialog:modal"),
+      );
+      const requestedDialog = openDialogs.find(
+        (el) => el.dataset.toastDialogId === toast.dialogId,
+      );
+      setDialog(
+        focusedDialog ??
+          (toast.dialogId ? requestedDialog : undefined) ??
+          openDialogs.at(-1) ??
+          null,
+      );
+    }
+    updateHost();
+    const observer = new MutationObserver(updateHost);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["open"],
+    });
+    return () => observer.disconnect();
+  }, [toast]);
+  const message = (
+    <div
+      className={
+        "toast" +
+        (toast.error ? " error" : "") +
+        (closing ? " toast-closing" : "")
+      }
+      role={toast.error ? "alert" : "status"}
+    >
+      {toast.error ? <CircleAlert size={17} /> : <Check size={17} />}
+      <span
+        className="toast-message"
+        tabIndex={toast.text.includes("\n") ? 0 : undefined}
+      >
+        {toast.text}
+      </span>
+      <button aria-label="Đóng thông báo" onClick={() => setClosing(true)}>
+        <X size={14} />
+      </button>
+    </div>
+  );
+  return dialog ? createPortal(message, dialog) : message;
+}
+
 function Console({
   account,
   ...themePicker
 }: { account: User } & ThemePickerProps) {
   const view = useSelector((s: State) => s.ui.view),
     toast = useSelector((s: State) => s.ui.toast),
+    toastVersion = useSelector((s: State) => s.ui.toastVersion),
     dispatch = useDispatch(),
     qc = useQueryClient();
   const [menu, setMenu] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("shop-sidebar-collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem("shop-sidebar-collapsed", String(next));
+    } catch {
+      // The current layout is still available without browser storage.
+    }
+  }
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", "POST"),
     onSuccess: () => {
@@ -172,19 +263,24 @@ function Console({
     },
     onError: (e: Error) => dispatch(notify({ text: e.message, error: true })),
   });
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => dispatch(notify(null)), 6000);
-    return () => clearTimeout(t);
-  }, [toast, dispatch]);
   const date = new Intl.DateTimeFormat("vi-VN", {
     timeZone: "Asia/Ho_Chi_Minh",
     day: "numeric",
     month: "long",
     year: "numeric",
   }).format(Date.now());
+  const PageIcon =
+    view === "Dashboard" ? BarChart3 : icons[views.indexOf(view)];
+  const pageTitle = (
+    <>
+      <span className="title-icon">
+        <PageIcon />
+      </span>
+      <h1>{view === "Dashboard" ? "Tổng quan cửa hàng" : view}</h1>
+    </>
+  );
   return (
-    <div className="shell">
+    <div className={collapsed ? "shell sidebar-collapsed" : "shell"}>
       {menu && (
         <button
           className="scrim"
@@ -192,7 +288,7 @@ function Console({
           onClick={() => setMenu(false)}
         />
       )}
-      <aside className={menu ? "open" : ""}>
+      <aside id="shop-sidebar" className={menu ? "open" : ""}>
         <Brand />
         <nav aria-label="Điều hướng chính">
           {views.map((v, i) => {
@@ -200,6 +296,8 @@ function Console({
             return (
               <button
                 key={v}
+                aria-label={v}
+                title={v}
                 className={view === v ? "active" : ""}
                 aria-current={view === v ? "page" : undefined}
                 onClick={() => {
@@ -208,8 +306,10 @@ function Console({
                 }}
               >
                 <Icon size={18} />
-                {v}
-                {view === v && <ChevronRight size={15} />}
+                <span className="nav-label">{v}</span>
+                {view === v && (
+                  <ChevronRight className="nav-chevron" size={15} />
+                )}
               </button>
             );
           })}
@@ -241,6 +341,21 @@ function Console({
             >
               {menu ? <PanelLeftClose size={20} /> : <Menu size={20} />}
             </button>
+            <button
+              type="button"
+              className="desktop-sidebar-toggle"
+              aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+              title={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+              aria-expanded={!collapsed}
+              aria-controls="shop-sidebar"
+              onClick={toggleSidebar}
+            >
+              {collapsed ? (
+                <PanelLeftOpen size={19} />
+              ) : (
+                <PanelLeftClose size={19} />
+              )}
+            </button>
             <Store className="breadcrumb-prefix" size={16} />
             <span className="breadcrumb-prefix">Cửa hàng</span>
             <ChevronRight className="breadcrumb-prefix" size={14} />
@@ -255,23 +370,11 @@ function Console({
           </div>
         </header>
         <div className="content">
-          <div className="page-title">
-            <span className="title-icon">
-              {view === "Dashboard" ? (
-                <BarChart3 />
-              ) : (
-                (() => {
-                  const Icon = icons[views.indexOf(view)];
-                  return <Icon />;
-                })()
-              )}
-            </span>
-            <h1>{view === "Dashboard" ? "Tổng quan cửa hàng" : view}</h1>
-          </div>
+          {view !== "Đơn hàng" && <div className="page-title">{pageTitle}</div>}
           {view === "Dashboard" ? (
             <Dashboard />
           ) : view === "Đơn hàng" ? (
-            <Orders key="board" />
+            <Orders key="board" title={pageTitle} />
           ) : view === "Đơn đã hủy" ? (
             <Orders key="cancel" mode="cancelled" />
           ) : view === "Sản phẩm" ? (
@@ -289,21 +392,7 @@ function Console({
           ) : null}
         </div>
       </main>
-      {toast && (
-        <div
-          className={"toast " + (toast.error ? "error" : "")}
-          role={toast.error ? "alert" : "status"}
-        >
-          {toast.error ? <CircleAlert size={17} /> : <Check size={17} />}{" "}
-          {toast.text}
-          <button
-            aria-label="Đóng thông báo"
-            onClick={() => dispatch(notify(null))}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      {toast && <Notification key={toastVersion} toast={toast} />}
     </div>
   );
 }
@@ -328,7 +417,9 @@ function App() {
     return <Login theme={theme} onThemeChange={onThemeChange} />;
   if (q.data)
     return (
-      <Console account={q.data} theme={theme} onThemeChange={onThemeChange} />
+      <ConfirmProvider>
+        <Console account={q.data} theme={theme} onThemeChange={onThemeChange} />
+      </ConfirmProvider>
     );
   return (
     <div className="startup">

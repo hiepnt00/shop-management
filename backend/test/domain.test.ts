@@ -141,18 +141,27 @@ test("transition matrix enforces handoff and column agreement", () => {
   assert.equal(validTransition("IN_TRANSIT", "NEW", "NEW"), true);
   assert.equal(validTransition("IN_TRANSIT", "NEW", "CONFIRMED"), false);
   assert.equal(validTransition("DELIVERED", "NEW", "NEW"), false);
-  assert.equal(validTransition("RETURNING", "NEW", "NEW"), false);
   assert.equal(validTransition("NEW", "DELIVERED", "DELIVERED"), false);
   assert.equal(validTransition("NEW", "RETURN", "RETURNING"), false);
   assert.equal(validTransition("NEW", "SHIPPING", "IN_TRANSIT"), false);
   assert.equal(validTransition("WAITING", "RETURN", "IN_TRANSIT"), false);
   assert.equal(validTransition("WAITING", "SHIPPING", "IN_TRANSIT"), true);
   assert.equal(validTransition("IN_TRANSIT", "DELIVERED", "DELIVERED"), true);
+  assert.equal(validTransition("DELIVERED", "SHIPPING", "WAITING"), true);
+  assert.equal(validTransition("DELIVERED", "SHIPPING", "IN_TRANSIT"), false);
   assert.equal(validTransition("DELIVERED", "RETURN", "RETURNING"), true);
   assert.equal(
     validTransition("RETURNING", "RETURN", "RETURN_COMPLETED"),
     true,
   );
+  for (const current of ["RETURNING", "RETURN_COMPLETED"]) {
+    assert.equal(validTransition(current, "NEW", "NEW"), true);
+    assert.equal(validTransition(current, "SHIPPING", "WAITING"), true);
+    assert.equal(validTransition(current, "SHIPPING", "IN_TRANSIT"), true);
+    assert.equal(validTransition(current, "DELIVERED", "DELIVERED"), true);
+    assert.equal(validTransition(current, "NEW", "CONFIRMED"), false);
+    assert.equal(validTransition(current, "SHIPPING", "DELIVERED"), false);
+  }
 });
 test("restore window includes its exact 24-hour boundary", () => {
   const epoch = new Date(0);

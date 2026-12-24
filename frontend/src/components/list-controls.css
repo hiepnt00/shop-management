@@ -1,0 +1,14 @@
+.list-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 12px;
+}
+
+.list-pagination span {
+  margin-inline-end: auto;
+  color: var(--muted);
+  font-size: 13px;
+}

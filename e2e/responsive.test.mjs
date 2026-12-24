@@ -201,6 +201,7 @@ test(
           assert.equal(order.status(), 201);
           fixtureOrder = await order.json();
         }
+        await page.getByRole("searchbox", { name: "Tìm sản phẩm" }).fill(code);
         await page
           .getByRole("row")
           .filter({ hasText: code })
@@ -362,6 +363,7 @@ test(
           await dialog.getByRole("button", { name: "Lưu thay đổi" }).click();
           assert.equal((await stale).status(), 409);
           await dialog
+            .locator("form")
             .getByRole("alert")
             .filter({ hasText: "Ảnh của biến thể đã thay đổi" })
             .waitFor();
@@ -441,6 +443,7 @@ test(
           await close();
         }
         await navigate(page, "Vận chuyển COD");
+        await page.getByRole("searchbox", { name: "Tìm đơn hàng" }).fill(code);
         await page
           .getByRole("row")
           .filter({ hasText: code })

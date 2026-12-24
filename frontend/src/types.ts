@@ -26,6 +26,7 @@ export interface OrderLine {
   sku?: Sku;
   quantity: number;
   unitSalePrice: number;
+  unitPurchasePrice?: number | null;
   allocatedQuantity?: number;
   shortageQuantity?: number;
   cogs?: number;
@@ -44,6 +45,7 @@ export interface Receipt {
   supplierName: string;
   isPaid?: boolean;
   orderedAt: string;
+  receivedAt?: string | null;
   note?: string;
   lines: ReceiptLine[];
   status: "DRAFT" | "RECEIVED";
@@ -62,9 +64,8 @@ export interface Shipping {
   carrierName?: string;
   trackingCode?: string;
   shippingFee?: number;
-  customerShippingFee?: number;
-  shippingPayer?: "SHOP" | "CUSTOMER";
-  codAmount?: number;
+  shippingPayer?: "SHOP" | "CUSTOMER" | null;
+  codAmount?: ReportInteger;
   actualReturnShippingFee?: number;
   note?: string;
 }
@@ -78,6 +79,8 @@ export interface Order {
   paymentMethod: "COD" | "PREPAID";
   note?: string;
   orderDate: string;
+  createdAt: string;
+  updatedAt: string;
   items: OrderLine[];
   shipping: Shipping;
   status: Status;

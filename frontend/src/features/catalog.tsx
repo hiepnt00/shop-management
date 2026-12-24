@@ -1,8 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import { ApiError, api, useList, useRead, useWrite } from "../lib/api";
+import { ApiError, api, usePagedList, useRead, useWrite } from "../lib/api";
 import { Empty, Field, Load, Panel, Save, Table } from "../components/common";
+import {
+  ListPagination,
+  ListSearch,
+  useListControls,
+} from "../components/ListControls";
 import { ProductThumbnail } from "../components/ProductThumbnail";
+import { useConfirm } from "../components/ConfirmDialog";
 import {
   VariantGallery,
   type GalleryImage,
@@ -56,6 +62,7 @@ async function prepareVariant(variant: Variant, staged: StagedFiles) {
 }
 
 function Form({ product, close }: { product?: Product; close: () => void }) {
+  const confirm = useConfirm();
   const formId = useId();
   const nextKey = useRef(0);
   const staged = useRef<StagedFiles>(new WeakMap());
@@ -193,8 +200,15 @@ function Form({ product, close }: { product?: Product; close: () => void }) {
         <Button
           variant="danger"
           disabled={busy}
-          onClick={() => {
-            if (window.confirm("Ẩn sản phẩm khỏi danh mục đang bán?"))
+          onClick={async () => {
+            if (
+              await confirm({
+                title: "Ẩn sản phẩm",
+                description: `Ẩn ${product.name} khỏi danh mục đang bán?`,
+                confirmLabel: "Ẩn sản phẩm",
+                danger: true,
+              })
+            )
               del.mutate({
                 path: "/products/" + product.id,
                 method: "DELETE",
@@ -223,22 +237,21 @@ function Edit({ id, close }: { id: string; close: () => void }) {
   );
 }
 export function Catalog() {
-  const [search, setSearch] = useState(""),
-    [edit, setEdit] = useState("");
-  const q = useList<Product>("/products", true);
-  const list = q.data?.filter((p) =>
-    (p.name + " " + p.code)
-      .toLocaleLowerCase("vi")
-      .includes(search.toLocaleLowerCase("vi")),
+  const [edit, setEdit] = useState("");
+  const { page, setPage, search, setSearch, keyword } = useListControls();
+  const q = usePagedList<Product>(
+    "/products?q=" + encodeURIComponent(keyword),
+    { page, catalog: true },
   );
+  const list = q.data?.items;
   return (
     <>
       <div className="toolbar">
-        <input
-          aria-label="Tìm sản phẩm"
-          placeholder="Tìm tên hoặc mã sản phẩm…"
+        <ListSearch
+          label="Tìm sản phẩm"
+          placeholder="Tìm theo tên, danh mục hoặc biến thể…"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={setSearch}
         />
         <Button onClick={() => setEdit("new")}>
           <Plus size={16} />
@@ -246,7 +259,7 @@ export function Catalog() {
         </Button>
       </div>
       <Load loading={q.isPending} error={q.error} />
-      {list && (
+      {!!list?.length && (
         <Table heads={["Sản phẩm", "Mã sản phẩm", "Danh mục", "SKU", ""]}>
           {list.map((p) => (
             <tr key={p.id}>
@@ -262,16 +275,29 @@ export function Catalog() {
               <td>{p.code}</td>
               <td>{p.category || "—"}</td>
               <td>{p.skus?.length}</td>
-              <td>
-                <Button variant="outline" onClick={() => setEdit(p.id)}>
-                  Chỉnh sửa
+              <td className="table-actions">
+                <Button
+                  variant="secondary"
+                  aria-label="Chỉnh sửa sản phẩm"
+                  onClick={() => setEdit(p.id)}
+                >
+                  Sửa
                 </Button>
               </td>
             </tr>
           ))}
         </Table>
       )}
-      {list?.length === 0 && <Empty>Chưa có sản phẩm</Empty>}
+      {q.data?.total === 0 && (
+        <Empty>
+          {keyword ? "Không tìm thấy sản phẩm" : "Chưa có sản phẩm"}
+        </Empty>
+      )}
+      <ListPagination
+        page={page}
+        total={q.data?.total}
+        onPageChange={setPage}
+      />
       {edit === "new" ? (
         <Form close={() => setEdit("")} />
       ) : (

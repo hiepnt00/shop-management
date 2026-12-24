@@ -1,6 +1,12 @@
 import { Controller, Get, Injectable, Query } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
+import {
+  cashOnDelivery,
+  jsonInteger,
+  orderSubtotal,
+  shippingAmounts,
+} from "../domain/shipping";
 import { dayKey, rangeFilter } from "./finance";
 
 export function emptyTotals() {
@@ -17,16 +23,6 @@ export function emptyTotals() {
   };
 }
 type Totals = ReturnType<typeof emptyTotals>;
-function jsonInteger(value: bigint): number | string {
-  if (
-    value < BigInt(Number.MIN_SAFE_INTEGER) ||
-    value > BigInt(Number.MAX_SAFE_INTEGER)
-  ) {
-    return value.toString();
-  }
-  return Number(value);
-}
-
 export function summarize(t: Totals) {
   const values = {
     ...t,
@@ -37,7 +33,8 @@ export function summarize(t: Totals) {
       t.customerShipping -
       t.generalExpenses -
       t.adSpend,
-    totalExpenses: t.purchaseSpend + t.generalExpenses + t.adSpend,
+    totalExpenses:
+      t.purchaseSpend + t.generalExpenses + t.adSpend + t.shopShipping,
   };
   return Object.fromEntries(
     Object.entries(values).map(([key, value]) => [key, jsonInteger(value)]),
@@ -81,7 +78,7 @@ export class ReportService {
               from || to
                 ? { order: { deliveredAt: { not: null, ...range } } }
                 : {},
-            select: { shippingFee: true, customerShippingFee: true },
+            select: { shippingFee: true, shippingPayer: true },
           }),
         ],
         { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -102,8 +99,19 @@ export class ReportService {
     }
     for (const order of orders) {
       const t = bucket(order.deliveredAt!);
+      const subtotal = orderSubtotal(order.items);
+      const { customerShipping, shopShipping } = shippingAmounts(
+        order.shipping,
+      );
+      t.revenue += subtotal;
+      t.moneyCollected += cashOnDelivery(
+        order.paymentMethod,
+        subtotal,
+        customerShipping,
+      );
+      t.customerShipping += customerShipping;
+      t.shopShipping += shopShipping;
       for (const item of order.items) {
-        t.revenue += BigInt(item.quantity) * BigInt(item.unitSalePrice);
         for (const a of item.allocations)
           t.cogs += BigInt(a.allocatedQuantity) * BigInt(a.unitCost);
         const product = item.sku.product;
@@ -113,13 +121,6 @@ export class ReportService {
           name: product.name,
           quantity: (previous?.quantity ?? 0n) + BigInt(item.quantity),
         });
-      }
-      const ship = order.shipping;
-      if (ship) {
-        t.moneyCollected += BigInt(ship.codAmount);
-        t.customerShipping += BigInt(ship.customerShippingFee);
-        if (ship.shippingPayer === "SHOP")
-          t.shopShipping += BigInt(ship.shippingFee);
       }
     }
     for (const receipt of receipts) {
@@ -140,8 +141,7 @@ export class ReportService {
       for (const k of Object.keys(totals) as (keyof Totals)[])
         totals[k] += day[k];
     const netFreight = freight.reduce(
-      (sum, fee) =>
-        sum + BigInt(fee.shippingFee) - BigInt(fee.customerShippingFee),
+      (sum, fee) => sum + shippingAmounts(fee).shopShipping,
       0n,
     );
     const capitalSpent = jsonInteger(

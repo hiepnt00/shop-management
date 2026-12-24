@@ -17,14 +17,14 @@ Acceptance: password hashed; historical refs survive soft delete; deleted SKUs e
 
 ## Phase 2 — Purchasing and inventory core
 - Receipt draft, multi-line, one supplier.
-- One-time confirmation and stock lots.
+- Full receipt confirmation, undo correction and stock lots.
 - FIFO costing, priority allocation, shortage queue.
 Acceptance: only actual received quantity enters stock; FIFO and order priority tests independent.
 
 ## Phase 3 — Orders and shipping
 - Order CRUD, one-to-one shipping creation.
 - Kanban state machine and New-column reorder.
-- Detail modal and manual shipping/COD.
+- Detail modal and shipping information with derived COD.
 - Full allocation required for In Transit/Delivered.
 Acceptance: invalid transitions rejected server-side; concurrent allocation cannot over-allocate.
 

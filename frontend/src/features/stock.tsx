@@ -1,10 +1,16 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Plus } from "lucide-react";
-import { useRead, useList, useWrite } from "../lib/api";
+import { useRead, usePagedList, useWrite } from "../lib/api";
 import { localDay, money } from "../lib/domain";
 import { skuLabel } from "../lib/sku-label";
 import { Empty, Field, Load, Panel, Save, Table } from "../components/common";
+import {
+  ListPagination,
+  ListSearch,
+  useListControls,
+} from "../components/ListControls";
 import { Button } from "../components/ui/button";
+import { useConfirm } from "../components/ConfirmDialog";
 import { LineEditor, blankLine, type LineInput } from "../components/lines";
 import type { Receipt, Stock } from "../types";
 function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
@@ -17,7 +23,7 @@ function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
   const w = useWrite(close);
   return (
     <Panel
-      title={r ? r.receiptCode : "Tạo phiếu nhập"}
+      title={r ? "Phiếu nhập · " + r.supplierName : "Tạo phiếu nhập"}
       onClose={close}
       footer={<Save form={formId} busy={w.isPending} />}
     >
@@ -32,12 +38,19 @@ function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
               supplierName: supplier,
               orderedAt: day,
               isPaid: paid,
+              ...(r
+                ? {
+                    expectedStatus: r.status,
+                    expectedReceivedAt: r.receivedAt ?? null,
+                  }
+                : {}),
               note,
               lines: rows.map(
                 ({ skuId, orderedQuantity, receivedQuantity, unitCost }) => ({
                   skuId,
                   orderedQuantity,
-                  receivedQuantity,
+                  receivedQuantity:
+                    r?.status === "RECEIVED" ? receivedQuantity : undefined,
                   unitCost,
                 }),
               ),
@@ -73,80 +86,147 @@ function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
           />
           Đã thanh toán
         </label>
-        <LineEditor receipt rows={rows} setRows={setRows} />
+        <LineEditor
+          receipt
+          received={r?.status === "RECEIVED"}
+          rows={rows}
+          setRows={setRows}
+        />
         <Load loading={false} error={w.error} />
       </form>
     </Panel>
   );
 }
 function ReceiptEdit({ id, close }: { id: string; close: () => void }) {
-  const q = useRead<Receipt>("/purchase-receipts/" + id);
-  return q.data ? (
-    <ReceiptForm r={q.data} close={close} />
+  const q = useRead<Receipt>("/purchase-receipts/" + id, true);
+  const [snapshot, setSnapshot] = useState<Receipt>();
+  useEffect(() => {
+    if (q.isFetchedAfterMount && q.isSuccess)
+      setSnapshot((current) => current ?? q.data);
+  }, [q.data, q.isFetchedAfterMount, q.isSuccess]);
+  return snapshot ? (
+    <ReceiptForm r={snapshot} close={close} />
   ) : (
     <Panel title="Phiếu nhập" onClose={close}>
-      <Load loading={q.isPending} error={q.error} />
+      <Load loading={!q.error} error={q.error} />
     </Panel>
   );
 }
 export function Receipts() {
-  const q = useList<Receipt>("/purchase-receipts"),
-    [id, edit] = useState(""),
+  const confirm = useConfirm();
+  const { page, setPage, search, setSearch, keyword } = useListControls();
+  const q = usePagedList<Receipt>(
+    "/purchase-receipts?q=" + encodeURIComponent(keyword),
+    { page },
+  );
+  const [id, edit] = useState(""),
     w = useWrite();
+  async function changeReceiptStatus(r: Receipt) {
+    const received = r.status === "RECEIVED";
+    if (
+      !(await confirm(
+        received
+          ? {
+              title: "Chuyển phiếu về Chưa nhận",
+              description:
+                "Xác nhận phiếu này đã được đánh dấu nhận nhầm. Hệ thống sẽ bỏ số hàng từ phiếu khỏi tồn kho và tính lại phân bổ, giá vốn FIFO.",
+              confirmLabel: "Đưa về Chưa nhận",
+              danger: true,
+            }
+          : {
+              title: "Xác nhận nhận hàng",
+              description:
+                "Xác nhận đã nhận đủ số lượng trên phiếu. Hệ thống sẽ nhập toàn bộ số hàng này vào kho.",
+              confirmLabel: "Xác nhận nhận đủ hàng",
+            },
+      ))
+    )
+      return;
+    w.mutate({
+      path:
+        "/purchase-receipts/" + r.id + (received ? "/unconfirm" : "/confirm"),
+      body: received ? { expectedReceivedAt: r.receivedAt } : {},
+    });
+  }
   return (
     <>
       <div className="toolbar">
-        <span className="muted">Phiếu nhập hàng</span>
+        <ListSearch
+          label="Tìm phiếu nhập"
+          placeholder="Tìm nhà cung cấp, sản phẩm, ghi chú…"
+          value={search}
+          onChange={setSearch}
+        />
         <Button onClick={() => edit("new")}>
           <Plus size={16} />
           Tạo phiếu nhập
         </Button>
       </div>
-      <Load loading={q.isPending || w.isPending} error={q.error || w.error} />
-      {q.data && (
+      <Load loading={q.isPending || w.isPending} error={q.error} />
+      {!!q.data?.items.length && (
         <Table
-          heads={["Mã phiếu", "Nhà cung cấp", "Ngày đặt", "Trạng thái", ""]}
+          heads={[
+            "Nhà cung cấp",
+            "Ngày đặt",
+            "Tổng số lượng",
+            "Tổng tiền nhập",
+            "Trạng thái",
+            "",
+          ]}
         >
-          {q.data.map((r) => (
-            <tr key={r.id}>
-              <td>
-                <button className="link" onClick={() => edit(r.id)}>
-                  {r.receiptCode}
-                </button>
-              </td>
-              <td>{r.supplierName}</td>
-              <td>{localDay(r.orderedAt)}</td>
-              <td>
-                <span className="tag">
-                  {r.status === "RECEIVED" ? "Đã nhận" : "Bản nháp"}
-                </span>
-              </td>
-              <td>
-                {r.status === "DRAFT" && (
+          {q.data.items.map((r) => {
+            const received = r.status === "RECEIVED";
+            let quantity = 0;
+            let cost = 0n;
+            for (const line of r.lines) {
+              const count = received
+                ? line.receivedQuantity
+                : line.orderedQuantity;
+              quantity += count;
+              cost += BigInt(count) * BigInt(line.unitCost);
+            }
+            return (
+              <tr key={r.id}>
+                <td>
+                  <button className="link" onClick={() => edit(r.id)}>
+                    {r.supplierName}
+                  </button>
+                </td>
+                <td>{localDay(r.orderedAt)}</td>
+                <td>{quantity.toLocaleString("vi-VN")}</td>
+                <td>{money(cost.toString())}</td>
+                <td>
+                  <span className="tag">
+                    {received ? "Đã nhận" : "Chưa nhận"}
+                  </span>
+                </td>
+                <td className="table-actions">
                   <Button
-                    variant="outline"
+                    variant={received ? "warning" : "success"}
+                    aria-label={
+                      received ? "Hoàn tác nhận hàng" : "Xác nhận nhận hàng"
+                    }
                     disabled={w.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "Xác nhận nhập kho theo số lượng thực nhận đã lưu?",
-                        )
-                      )
-                        w.mutate({
-                          path: "/purchase-receipts/" + r.id + "/confirm",
-                          body: {},
-                        });
-                    }}
+                    onClick={() => void changeReceiptStatus(r)}
                   >
-                    Xác nhận nhận hàng
+                    {received ? "Hoàn tác" : "Nhận hàng"}
                   </Button>
-                )}
-              </td>
-            </tr>
-          ))}
+                </td>
+              </tr>
+            );
+          })}
         </Table>
       )}
-      {q.data?.length === 0 && <Empty>Chưa có phiếu nhập</Empty>}
+      {q.data?.total === 0 && (
+        <Empty>
+          {keyword ? "Không tìm thấy phiếu nhập" : "Chưa có phiếu nhập"}
+        </Empty>
+      )}
+      <ListPagination
+        page={page}
+        total={q.data?.total}
+        onPageChange={setPage}
+      />
       {id === "new" ? (
         <ReceiptForm close={() => edit("")} />
       ) : (
@@ -171,15 +251,19 @@ interface Allocation {
 }
 function StockDetail({ s, close }: { s: Stock; close: () => void }) {
   const path = "/inventory/skus/" + s.skuId;
-  const lots = useList<Lot>(path + "/lots"),
-    alloc = useList<Allocation>(path + "/allocations");
+  const [lotsPage, setLotsPage] = useState(1);
+  const [allocationsPage, setAllocationsPage] = useState(1);
+  const lots = usePagedList<Lot>(path + "/lots", { page: lotsPage });
+  const alloc = usePagedList<Allocation>(path + "/allocations", {
+    page: allocationsPage,
+  });
   return (
     <Panel title={skuLabel(s.sku)} onClose={close}>
       <h3>Lô nhập FIFO</h3>
       <Load loading={lots.isPending} error={lots.error} />
       {lots.data && (
         <Table heads={["Ngày nhập", "Thực nhận", "Còn lại", "Giá nhập"]}>
-          {lots.data.map((l) => (
+          {lots.data.items.map((l) => (
             <tr key={l.id}>
               <td>{localDay(l.receivedAt)}</td>
               <td>{l.receivedQuantity}</td>
@@ -189,11 +273,17 @@ function StockDetail({ s, close }: { s: Stock; close: () => void }) {
           ))}
         </Table>
       )}
+      <ListPagination
+        label="Phân trang lô nhập"
+        page={lotsPage}
+        total={lots.data?.total}
+        onPageChange={setLotsPage}
+      />
       <h3>Phân bổ theo đơn</h3>
       <Load loading={alloc.isPending} error={alloc.error} />
       {alloc.data && (
         <Table heads={["Người nhận", "Tình trạng", "SL", "Giá vốn / SP"]}>
-          {alloc.data.map((a) => (
+          {alloc.data.items.map((a) => (
             <tr key={a.id}>
               <td>
                 {a.orderItem.order.customerName}
@@ -208,30 +298,35 @@ function StockDetail({ s, close }: { s: Stock; close: () => void }) {
           ))}
         </Table>
       )}
+      <ListPagination
+        label="Phân trang phân bổ"
+        page={allocationsPage}
+        total={alloc.data?.total}
+        onPageChange={setAllocationsPage}
+      />
     </Panel>
   );
 }
 export function Inventory() {
-  const q = useList<Stock>("/inventory/summary"),
-    [selected, set] = useState<Stock | null>(null),
-    [search, setSearch] = useState("");
-  const list = q.data?.filter((s) =>
-    (s.sku.skuCode + " " + skuLabel(s.sku))
-      .toLowerCase()
-      .includes(search.toLowerCase()),
+  const { page, setPage, search, setSearch, keyword } = useListControls();
+  const [selected, set] = useState<Stock | null>(null);
+  const q = usePagedList<Stock>(
+    "/inventory/summary?q=" + encodeURIComponent(keyword),
+    { page },
   );
+  const list = q.data?.items;
   return (
     <>
       <div className="toolbar">
-        <input
-          placeholder="Tìm SKU, sản phẩm…"
-          aria-label="Tìm tồn kho"
+        <ListSearch
+          label="Tìm tồn kho"
+          placeholder="Tìm sản phẩm, màu, kích cỡ, SKU…"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={setSearch}
         />
       </div>
       <Load loading={q.isPending} error={q.error} />
-      {list && (
+      {!!list?.length && (
         <Table
           heads={[
             "Sản phẩm",
@@ -262,7 +357,14 @@ export function Inventory() {
           ))}
         </Table>
       )}
-      {list?.length === 0 && <Empty>Chưa có SKU</Empty>}
+      {q.data?.total === 0 && (
+        <Empty>{keyword ? "Không tìm thấy biến thể" : "Chưa có SKU"}</Empty>
+      )}
+      <ListPagination
+        page={page}
+        total={q.data?.total}
+        onPageChange={setPage}
+      />
       {selected && <StockDetail s={selected} close={() => set(null)} />}
     </>
   );

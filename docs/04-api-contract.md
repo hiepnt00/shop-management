@@ -2,13 +2,27 @@
 
 Base path: `/api/v1`. JSON. UUIDs. ISO-8601 timestamps. VND amounts as integers. Paginate list endpoints. Validate all DTOs server-side.
 
+## List queries
+
+Use `q` for a case-insensitive substring match across the relevant fields.
+`/products` returns `{ items, total, page, pageSize }` with `page` and `pageSize`.
+`/orders`, `/cancelled-orders`, `/purchase-receipts`, `/inventory/summary`, the
+inventory lot and allocation endpoints, `/expenses` and `/advertising-expenses`
+accept `page` and `limit` or `pageSize`. Add `withTotal=true` to receive the
+same envelope as products. The existing array shape is the default. `total`
+counts the filtered records before pagination. The app uses 20 rows per page.
+
 ## Error shape
 ```json
 {
   "statusCode": 409,
   "code": "ORDER_STOCK_INSUFFICIENT",
   "message": "Order does not have enough allocated stock to enter transit.",
-  "details": {"skuId": "uuid", "required": 3, "allocated": 2}
+  "details": {
+    "shortages": [
+      {"productName": "Áo thun", "color": "Đỏ", "size": "M", "required": 3, "allocated": 2, "missing": 1}
+    ]
+  }
 }
 ```
 
@@ -58,15 +72,21 @@ pending uploads. Product create and update requests accept up to 2 MiB of JSON.
 | POST | `/purchase-receipts` | Create draft |
 | GET | `/purchase-receipts/:id` | Detail |
 | PATCH | `/purchase-receipts/:id` | Edit draft or received |
-| POST | `/purchase-receipts/:id/confirm` | One-time confirmation |
-| POST | `/purchase-receipts/:id/recalculate-preview` | Optional impact preview |
+| POST | `/purchase-receipts/:id/confirm` | Confirm, receiving each line in full by default |
+| POST | `/purchase-receipts/:id/unconfirm` | Undo a mistaken confirmation and replay inventory |
 
-Receipt confirmation accepts actual received quantity per line. No multi-event partial receipt endpoint.
+An empty confirmation body receives each line's ordered quantity. The API
+still accepts an explicit `lines` array with one actual quantity per line.
+Undo accepts optional `expectedReceivedAt` to guard against a stale confirmation.
+The edit form sends `expectedStatus` and `expectedReceivedAt` from the receipt
+it opened, so a draft edit cannot write over a confirmation from another tab.
+Receipt status, lots, allocations and report changes commit together.
 
 ## Orders
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/orders` | Active orders by column/status |
+| GET | `/orders/new-priority` | Complete array of New and Confirmed order IDs in priority order |
 | POST | `/orders` | Create order + shipping atomically |
 | GET | `/orders/:id` | Detail |
 | PATCH | `/orders/:id` | Edit in any state |
@@ -76,17 +96,49 @@ Receipt confirmation accepts actual received quantity per line. No multi-event p
 | POST | `/orders/:id/restore` | Restore within 24h |
 | GET | `/cancelled-orders` | Search/filter cancelled table |
 
+Order keyword search includes recipient name, phone, order code, carrier and
+tracking code. `from` and `to` are inclusive dates in `Asia/Ho_Chi_Minh`.
+On `/orders` these limits apply to Delivered rows by `deliveredAt` only. On
+`/cancelled-orders` they apply to `cancelledAt`. The Kanban sends explicit
+defaults and uses the complete New priority IDs when a keyword hides orders.
+
+Order lines include `unitPurchasePrice`, the rounded quantity-weighted cost
+of current FIFO stock allocations, or `null` without any stock allocation.
+The existing `cogs`, allocation and shortage fields retain their meaning.
+
 Example transition:
 ```json
 {"targetColumn":"SHIPPING","targetStatus":"IN_TRANSIT"}
 ```
 Server derives whether allowed. Do not accept client-supplied stock, COGS or profit as authority. Restore after 24h returns `409 RESTORE_WINDOW_EXPIRED`.
 
+Leaving the return lane requires `confirmReturnCorrection: true`. The app
+includes `expectedUpdatedAt` to reject a stale correction. Order
+corrections to In Transit or Delivered require full allocation. A shortage
+response lists every affected variant, including its product name, color,
+size and missing quantity. For an unchanged delivery, reuse its recorded date.
+The app supplies these flags from the user's direct status selection.
+
+Correcting a Delivered order to SHIPPING/WAITING requires
+`confirmDeliveryCorrection: true` and the current `expectedUpdatedAt`. A
+missing confirmation gives `409 DELIVERY_CORRECTION_CONFIRMATION_REQUIRED`.
+A missing or stale version gives `409 ORDER_DELIVERY_CORRECTION_CHANGED`.
+Success clears the order and shipping delivery timestamps and the shipping
+handoff timestamp, and places the order at the end of Shipping priority.
+
 ## Shipping
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/orders/:id/shipping` | Read shipping |
-| PATCH | `/orders/:id/shipping` | Update carrier, tracking, fees, payer, COD |
+| PATCH | `/orders/:id/shipping` | Update carrier, tracking, outbound fee, payer, note or actual return fee |
+
+`shippingFee` is the outbound fee. `shippingPayer` is `SHOP` or `CUSTOMER`,
+with `SHOP` used when no payer was set. The response derives `codAmount` from
+the current order subtotal for COD payment, or zero for prepaid, plus the
+outbound fee when the customer pays. Larger amounts use a decimal string.
+Legacy submitted `codAmount` and `customerShippingFee` have no effect. The
+compatibility response field `customerShippingFee` reflects the outbound fee
+for `CUSTOMER` and zero for `SHOP`.
 
 No SPX integration or carrier-rate calculation in V1.
 
@@ -121,7 +173,7 @@ Generated return-shipping expenses must retain source linkage and idempotency; d
 Optional query params: `from`, `to`. If omitted, all time. Validate `from <= to`.
 
 ## Stable error codes
-`VALIDATION_ERROR`, `AUTH_INVALID_CREDENTIALS`, `RESOURCE_NOT_FOUND`, `PRODUCT_DELETED`, `ORDER_TRANSITION_INVALID`, `ORDER_STOCK_INSUFFICIENT`, `RESTORE_WINDOW_EXPIRED`, `RECEIPT_ALREADY_CONFIRMED`, `INVENTORY_RECALCULATION_FAILED`, `CONCURRENT_INVENTORY_UPDATE`, `IMAGE_LIMIT_EXCEEDED`, `RETURN_EXPENSE_ALREADY_EXISTS`.
+`VALIDATION_ERROR`, `AUTH_INVALID_CREDENTIALS`, `RESOURCE_NOT_FOUND`, `PRODUCT_DELETED`, `ORDER_TRANSITION_INVALID`, `ORDER_RETURN_CORRECTION_CHANGED`, `ORDER_DELIVERY_CORRECTION_CHANGED`, `ORDER_STOCK_INSUFFICIENT`, `RETURN_CORRECTION_CONFIRMATION_REQUIRED`, `DELIVERY_CORRECTION_CONFIRMATION_REQUIRED`, `GOODS_RETURN_CONFIRMATION_REQUIRED`, `RESTORE_WINDOW_EXPIRED`, `RECEIPT_ALREADY_CONFIRMED`, `RECEIPT_NOT_CONFIRMED`, `RECEIPT_CONFIRMATION_CHANGED`, `IMAGE_LIMIT_EXCEEDED`.
 
 ## Precision of report totals
 

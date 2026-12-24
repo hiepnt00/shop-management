@@ -9,8 +9,14 @@ import {
   Save,
   Table,
 } from "../components/common";
+import {
+  ListPagination,
+  ListSearch,
+  useListControls,
+} from "../components/ListControls";
 import { Button } from "../components/ui/button";
-import { useRead, useList, useWrite } from "../lib/api";
+import { useConfirm } from "../components/ConfirmDialog";
+import { useRead, usePagedList, useWrite } from "../lib/api";
 import { labels, localDay, money } from "../lib/domain";
 import type { Expense, ReportInteger, Series, Status, Summary } from "../types";
 function Trend({
@@ -293,17 +299,18 @@ function EntryForm({
   );
 }
 export function Expenses({ ads = false }: { ads?: boolean }) {
+  const confirm = useConfirm();
+  const { page, setPage, search, setSearch, keyword } = useListControls();
   const [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [editing, setEditing] = useState<Entry | "new" | null>(null);
   const path = ads ? "/advertising-expenses" : "/expenses";
-  const query = useList<Entry>(path),
+  const params = new URLSearchParams({ q: keyword });
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const query = usePagedList<Entry>(path + "?" + params, { page }),
     w = useWrite();
-  const list = query.data?.filter(
-    (r) =>
-      (!from || localDay(r.expenseDate) >= from) &&
-      (!to || localDay(r.expenseDate) <= to),
-  );
+  const list = query.data?.items;
   const heads = ads
     ? [
         "Ngày",
@@ -320,7 +327,26 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
   return (
     <>
       <div className="toolbar">
-        <DayRange {...{ from, to, setFrom, setTo }} />
+        <ListSearch
+          label={ads ? "Tìm chi phí quảng cáo" : "Tìm chi phí phát sinh"}
+          placeholder={
+            ads ? "Tìm chiến dịch, quảng cáo…" : "Tìm theo diễn giải, số tiền…"
+          }
+          value={search}
+          onChange={setSearch}
+        />
+        <DayRange
+          from={from}
+          to={to}
+          setFrom={(value) => {
+            setFrom(value);
+            setPage(1);
+          }}
+          setTo={(value) => {
+            setTo(value);
+            setPage(1);
+          }}
+        />
         <Button onClick={() => setEditing("new")}>
           <Plus size={15} />
           Thêm chi phí
@@ -330,7 +356,7 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
         loading={query.isPending || w.isPending}
         error={query.error || w.error}
       />
-      {list && (
+      {!!list?.length && (
         <Table heads={heads}>
           {list.map((r) => (
             <tr key={r.id}>
@@ -372,19 +398,27 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
                   <td>{r.netAfterAds == null ? "—" : money(r.netAfterAds)}</td>
                 </>
               )}
-              <td>
+              <td className="table-actions">
                 {r.sourceType === "RETURN_SHIPPING" ? (
                   <span className="tag">Phí hoàn tự động</span>
                 ) : (
-                  <div className="actions">
-                    <Button variant="outline" onClick={() => setEditing(r)}>
+                  <div className="table-action-group">
+                    <Button variant="secondary" onClick={() => setEditing(r)}>
                       Sửa
                     </Button>
                     <Button
                       variant="danger"
                       disabled={w.isPending}
-                      onClick={() => {
-                        if (window.confirm("Xóa khoản chi này?"))
+                      onClick={async () => {
+                        if (
+                          await confirm({
+                            title: "Xóa khoản chi",
+                            description:
+                              "Khoản chi sẽ được xóa khỏi danh sách và số liệu báo cáo sẽ được cập nhật.",
+                            confirmLabel: "Xóa khoản chi",
+                            danger: true,
+                          })
+                        )
                           w.mutate({
                             path: path + "/" + r.id,
                             method: "DELETE",
@@ -400,7 +434,18 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
           ))}
         </Table>
       )}
-      {list?.length === 0 && <Empty>Chưa có khoản chi</Empty>}
+      {query.data?.total === 0 && (
+        <Empty>
+          {keyword || from || to
+            ? "Không tìm thấy khoản chi"
+            : "Chưa có khoản chi"}
+        </Empty>
+      )}
+      <ListPagination
+        page={page}
+        total={query.data?.total}
+        onPageChange={setPage}
+      />
       {editing && (
         <EntryForm
           ads={ads}

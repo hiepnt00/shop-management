@@ -1,13 +1,21 @@
 import { Injectable } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import {
+  contains,
+  listQuery,
+  readList,
+  skuKeyword,
+  slice,
+} from "../common/list-query";
 import {
   confirmation,
   conflict,
   input,
-  paging,
   receipt,
-  slice,
+  receiptUpdate,
+  receiptUnconfirmation,
 } from "./inputs";
 import {
   exactTotal,
@@ -20,12 +28,32 @@ import {
 @Injectable()
 export class PurchasingService {
   constructor(private readonly store: InventoryReconciliationService) {}
-  list(query: unknown) {
-    return this.store.db.purchaseReceipt.findMany({
-      ...slice(input(paging, query)),
-      include: receiptInclude,
-      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-    });
+  list(raw: unknown) {
+    const query = input(listQuery, raw);
+    const match = contains(query.q);
+    const where: Prisma.PurchaseReceiptWhereInput = query.q
+      ? {
+          OR: [
+            { receiptCode: match },
+            { supplierName: match },
+            { note: match },
+            { lines: { some: { sku: skuKeyword(query.q) } } },
+          ],
+        }
+      : {};
+    const db = this.store.db;
+    return readList(
+      db,
+      query,
+      db.purchaseReceipt.findMany({
+        ...slice(query),
+        where,
+        include: receiptInclude,
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      }),
+      db.purchaseReceipt.count({ where }),
+      (rows) => rows,
+    );
   }
   async get(id: string, tx: Tx = this.store.db) {
     return (
@@ -58,9 +86,24 @@ export class PurchasingService {
     });
   }
   edit(id: string, raw: unknown) {
-    const { lines, ...data } = input(receipt.partial(), raw);
+    const { lines, expectedStatus, expectedReceivedAt, ...data } = input(
+      receiptUpdate,
+      raw,
+    );
     return this.store.write(async (tx) => {
       const old = await this.get(id, tx);
+      if (
+        (expectedStatus && old.status !== expectedStatus) ||
+        (expectedReceivedAt !== undefined &&
+          (expectedReceivedAt === null
+            ? null
+            : Date.parse(expectedReceivedAt)) !==
+            (old.receivedAt?.getTime() ?? null))
+      )
+        conflict(
+          "RECEIPT_CONFIRMATION_CHANGED",
+          "Trạng thái nhận hàng đã thay đổi. Hãy mở lại phiếu.",
+        );
       await tx.purchaseReceipt.update({ where: { id }, data });
       if (!lines) return this.get(id, tx);
       exactTotal(
@@ -138,7 +181,7 @@ export class PurchasingService {
         );
       }
       for (const line of r.lines) {
-        const receivedQuantity = actuals.get(line.id) ?? line.receivedQuantity;
+        const receivedQuantity = actuals.get(line.id) ?? line.orderedQuantity;
         if (receivedQuantity > line.orderedQuantity)
           conflict("VALIDATION_ERROR", "Received quantity exceeds ordered.");
         await tx.purchaseReceiptLine.update({
@@ -155,6 +198,38 @@ export class PurchasingService {
         tx,
         r.lines.map((l) => l.skuId),
       );
+      return this.get(id, tx);
+    });
+  }
+  unconfirm(id: string, raw: unknown) {
+    const { expectedReceivedAt } = input(receiptUnconfirmation, raw ?? {});
+    return this.store.write(async (tx) => {
+      const receipt = await this.get(id, tx);
+      if (receipt.status !== "RECEIVED" || !receipt.receivedAt)
+        conflict("RECEIPT_NOT_CONFIRMED", "Phiếu nhập chưa được xác nhận.");
+      if (
+        expectedReceivedAt &&
+        Date.parse(expectedReceivedAt) !== receipt.receivedAt.getTime()
+      )
+        conflict(
+          "RECEIPT_CONFIRMATION_CHANGED",
+          "Lần nhận hàng đã thay đổi. Hãy tải lại phiếu nhập.",
+        );
+      const affectedSkus = receipt.lines
+        .filter((line) => line.receivedQuantity > 0)
+        .map((line) => line.skuId);
+      await tx.stockLot.deleteMany({
+        where: { receiptLine: { receiptId: id } },
+      });
+      await tx.purchaseReceiptLine.updateMany({
+        where: { receiptId: id },
+        data: { receivedQuantity: 0 },
+      });
+      await tx.purchaseReceipt.update({
+        where: { id },
+        data: { status: "DRAFT", receivedAt: null },
+      });
+      await this.store.reconcile(tx, affectedSkus, affectedSkus);
       return this.get(id, tx);
     });
   }

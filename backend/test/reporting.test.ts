@@ -9,6 +9,12 @@ import {
   rangeFilter,
 } from "../src/reporting/finance";
 import { emptyTotals, summarize } from "../src/reporting/dashboard";
+import {
+  cashOnDelivery,
+  jsonInteger,
+  orderSubtotal,
+  shippingAmounts,
+} from "../src/domain/shipping";
 
 test("serializes signed totals outside the safe range as exact decimal strings", () => {
   const summary = summarize({
@@ -33,7 +39,35 @@ test("confirmed purchase is cash outflow while sold COGS alone affects profit", 
     adSpend: 20000n,
   });
   assert.equal(values.profit, 700000);
-  assert.equal(values.totalExpenses, 3260000);
+  assert.equal(values.totalExpenses, 3290000);
+});
+
+test("COD adds the fee only for customers and preserves exact VND amounts", () => {
+  const subtotal = orderSubtotal([{ quantity: 2, unitSalePrice: 100 }]);
+  for (const [payment, payer, expected] of [
+    ["COD", "SHOP", 200n],
+    ["COD", "CUSTOMER", 220n],
+    ["PREPAID", "SHOP", 0n],
+    ["PREPAID", "CUSTOMER", 20n],
+    ["COD", null, 200n],
+  ] as const) {
+    const { shippingPayer, customerShipping, shopShipping } = shippingAmounts({
+      shippingPayer: payer,
+      shippingFee: 20,
+    });
+    assert.equal(shippingPayer, payer ?? "SHOP");
+    assert.equal(cashOnDelivery(payment, subtotal, customerShipping), expected);
+    assert.equal(shopShipping, payer === "CUSTOMER" ? 0n : 20n);
+  }
+
+  const large = orderSubtotal([
+    { quantity: 4_503_599, unitSalePrice: 2_000_000_000 },
+    { quantity: 1, unitSalePrice: 1 },
+  ]);
+  assert.equal(
+    jsonInteger(cashOnDelivery("COD", large, 2_000_000_000n)),
+    "9007200000000001",
+  );
 });
 test("business dates use Vietnamese midnight and include the final date", () => {
   assert.equal(

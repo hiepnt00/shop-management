@@ -24,6 +24,7 @@ Inventory and financial correctness take priority over UI polish.
 - Waiting → In Transit blocked if short.
 - In Transit → Delivered blocked if short.
 - Delivered → Return allowed.
+- Delivered → Waiting requires confirmation and a current order version. It clears delivery and handoff dates and rejoins the Waiting queue.
 - Returning does not release stock.
 - Return Completed releases stock.
 
@@ -32,13 +33,14 @@ Inventory and financial correctness take priority over UI polish.
 - Delivered recognition date.
 - Return Completed revenue/COGS zero.
 - Return shipping fee is separate expense.
-- Total expense includes confirmed purchase, general and advertising costs.
+- Total expense includes confirmed purchase, general and advertising costs and outbound freight paid by the shop for delivered orders.
+- COD uses the current subtotal and customer-paid freight. Test both payers for COD and prepaid orders and verify the result after editing the order.
 - Purchase cash spend is not double-subtracted alongside COGS.
 
 ## PostgreSQL integration tests
 - Order + shipping record atomic.
 - Concurrent allocations cannot reserve same unit.
-- Receipt confirmation creates lots once.
+- Receipt confirmation receives the ordered quantity by default and creates one lot per line. Undo clears lots, preserves delivered facts and allows a fresh confirmation.
 - Duplicate confirmation rejected.
 - Confirmed receipt edit recalculates dependent COGS.
 - Cancel releases and reallocates.
@@ -64,8 +66,25 @@ Cancel an order with reservation and shortage. Verify release and reallocation. 
 ### Return
 Deliver, move to Returning: stock remains held; remove order revenue and COGS from recognized sales. Complete return: revenue/COGS zero, goods returned and reallocated, one return expense.
 
+Correct both Returning and Return Completed directly from a drop or the
+detail action. A completed-return correction must preserve earlier
+allocations. A failed attempt must leave the ledger, expenses and order
+unchanged. On a successful correction back to a prior delivery, verify the
+date, revenue and linked automatic expense.
+
 ### Receipt edit
 Receive different-cost lots, deliver orders, edit earlier receipt. Verify FIFO costs recalculate. If quantity becomes insufficient, shortage and temporary zero COGS appear. Replenishment updates costs.
+
+### Workspace controls
+Exercise the four theme swatches, desktop sidebar persistence, compact confirmation
+and top-center toast timing. Verify that a form error toast can be dismissed
+while the form stays open.
+
+### Search and paging
+Verify a result set across two API pages, searches by variant, supplier and
+cost fields, and page reset on a new keyword. Verify delivery and cancellation
+date bounds, including that active order lanes and hidden New priorities
+survive filtering. Order cost fixtures cover multiple FIFO lots and shortages.
 
 ## Invariants
 - Available physical stock never negative.

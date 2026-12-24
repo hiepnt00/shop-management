@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { contains, listQuery, readList, slice } from "../common/list-query";
 import {
   canRestore,
   newStates,
@@ -14,13 +15,17 @@ import {
   id as uuid,
   input,
   order,
-  paging,
   range,
   shipping,
-  slice,
   statuses,
   transition,
 } from "./inputs";
+import {
+  cashOnDelivery,
+  jsonInteger,
+  orderSubtotal,
+  shippingAmounts,
+} from "./shipping";
 import {
   exactTotal,
   InventoryReconciliationService,
@@ -30,11 +35,28 @@ import {
 } from "./store";
 
 type Row = Prisma.SalesOrderGetPayload<{ include: typeof orderInclude }>;
+function presentShipping(row: Row) {
+  if (!row.shipping) return null;
+  const { shippingPayer, customerShipping } = shippingAmounts(row.shipping);
+  return {
+    ...row.shipping,
+    shippingPayer,
+    customerShippingFee: Number(customerShipping),
+    codAmount: jsonInteger(
+      cashOnDelivery(
+        row.paymentMethod,
+        orderSubtotal(row.items),
+        customerShipping,
+      ),
+    ),
+  };
+}
 function present(row: Row) {
   return {
     ...row,
     column: orderColumns[row.status],
     canRestore: canRestore(row.cancelledAt, new Date()),
+    shipping: presentShipping(row),
     items: row.items.map((item) => {
       const allocatedQuantity = item.allocations
         .filter((a) => a.allocationKind === "STOCK")
@@ -47,44 +69,117 @@ function present(row: Row) {
         (a) => a.allocatedQuantity,
         (a) => a.unitCost,
       );
-      return { ...item, allocatedQuantity, shortageQuantity, cogs };
+      const unitPurchasePrice = allocatedQuantity
+        ? Number(
+            (BigInt(cogs) + BigInt(allocatedQuantity) / 2n) /
+              BigInt(allocatedQuantity),
+          )
+        : null;
+      return {
+        ...item,
+        allocatedQuantity,
+        shortageQuantity,
+        cogs,
+        unitPurchasePrice,
+      };
     }),
   };
 }
-const filters = paging.merge(dateRange).extend({
-  q: z.string().max(200).optional(),
-  status: z.enum(statuses).optional(),
-  column: z.enum(["NEW", "SHIPPING", "DELIVERED", "RETURN"]).optional(),
-});
+function requireFullAllocation(items: ReturnType<typeof present>["items"]) {
+  const bySku = new Map<
+    string,
+    {
+      productName: string;
+      color: string | null;
+      size: string | null;
+      required: number;
+      allocated: number;
+    }
+  >();
+  for (const item of items) {
+    const total = bySku.get(item.skuId) ?? {
+      productName: item.sku.product.name,
+      color: item.sku.color,
+      size: item.sku.size,
+      required: 0,
+      allocated: 0,
+    };
+    total.required += item.quantity;
+    total.allocated += item.allocatedQuantity;
+    bySku.set(item.skuId, total);
+  }
+  const shortages = [...bySku.values()]
+    .filter((total) => total.allocated < total.required)
+    .map((total) => ({ ...total, missing: total.required - total.allocated }));
+  if (shortages.length)
+    conflict(
+      "ORDER_STOCK_INSUFFICIENT",
+      "Đơn hàng chưa được phân bổ đủ hàng.",
+      { shortages },
+    );
+}
+const filters = z
+  .object({
+    status: z.enum(statuses).optional(),
+    column: z.enum(["NEW", "SHIPPING", "DELIVERED", "RETURN"]).optional(),
+  })
+  .merge(dateRange);
+const boardOrder: Prisma.SalesOrderOrderByWithRelationInput[] = [
+  { newColumnSortOrder: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+];
 @Injectable()
 export class OrdersService {
   constructor(private readonly store: InventoryReconciliationService) {}
   async list(raw: unknown, cancelled = false) {
+    const paging = input(listQuery, raw);
     const q = input(filters, raw);
-    const period = range(q);
+    const period = q.from || q.to ? range(q) : undefined;
     let allowed = statuses.filter((s) => cancelled === (s === "CANCELLED"));
     if (q.status) allowed = allowed.filter((s) => s === q.status);
     if (q.column) allowed = allowed.filter((s) => orderColumns[s] === q.column);
-    const contains = { contains: q.q, mode: "insensitive" as const };
-    const rows = await this.store.db.salesOrder.findMany({
-      ...slice(q),
-      include: orderInclude,
-      where: {
-        status: { in: allowed },
-        cancelledAt: cancelled ? period : undefined,
-        OR: q.q
-          ? [
-              { orderCode: contains },
-              { customerName: contains },
-              { phone: contains },
-            ]
+    const match = contains(paging.q);
+    const where: Prisma.SalesOrderWhereInput = {
+      status: { in: allowed },
+      cancelledAt: cancelled ? period : undefined,
+      AND:
+        !cancelled && period
+          ? { OR: [{ status: { not: "DELIVERED" } }, { deliveredAt: period }] }
           : undefined,
-      },
-      orderBy: cancelled
-        ? [{ cancelledAt: "desc" }, { id: "asc" }]
-        : [{ newColumnSortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      OR: paging.q
+        ? [
+            { orderCode: match },
+            { customerName: match },
+            { phone: match },
+            { shipping: { trackingCode: match } },
+            { shipping: { carrierName: match } },
+          ]
+        : undefined,
+    };
+    const db = this.store.db;
+    return readList(
+      db,
+      paging,
+      db.salesOrder.findMany({
+        ...slice(paging),
+        include: orderInclude,
+        where,
+        orderBy: cancelled
+          ? [{ cancelledAt: "desc" }, { id: "asc" }]
+          : boardOrder,
+      }),
+      db.salesOrder.count({ where }),
+      (rows) => rows.map(present),
+    );
+  }
+  async newPriority() {
+    const orders = await this.store.db.salesOrder.findMany({
+      where: { status: { in: newStates } },
+      select: { id: true },
+      orderBy: boardOrder,
     });
-    return rows.map(present);
+    return orders.map(({ id }) => id);
   }
   async get(id: string, tx: Tx = this.store.db) {
     const row = await tx.salesOrder.findUnique({
@@ -115,13 +210,7 @@ export class OrdersService {
           orderCode: "DH-" + randomUUID(),
           newColumnSortOrder: await this.bottom(tx, "newColumnSortOrder"),
           items: { create: items },
-          shipping: {
-            create: {
-              ...record,
-              codAmount:
-                data.paymentMethod === "PREPAID" ? 0 : record?.codAmount,
-            },
-          },
+          shipping: { create: record ?? {} },
         },
       });
       await this.store.reconcile(
@@ -167,16 +256,12 @@ export class OrdersService {
           changed.add(i.skuId);
         }
       }
-      await tx.salesOrder.update({ where: { id }, data });
-      if (record || data.paymentMethod) {
-        await this.saveShipping(
-          tx,
-          id,
-          old.returnCompletedAt,
-          (data.paymentMethod ?? old.paymentMethod) === "PREPAID",
-          record ?? {},
-        );
-      }
+      await tx.salesOrder.update({
+        where: { id },
+        data: { ...data, updatedAt: this.changedAt(old.updatedAt) },
+      });
+      if (record)
+        await this.saveShipping(tx, id, old.returnCompletedAt, record);
       // Existing handoffs retain their lots when a detail edit changes quantities.
       await this.store.reconcile(tx, [...changed]);
       return this.get(id, tx);
@@ -186,33 +271,32 @@ export class OrdersService {
     tx: Tx,
     id: string,
     completed: Date | null,
-    prepaid: boolean,
     record: z.infer<typeof shipping>,
   ) {
-    const saved = await tx.shippingRecord.update({
-      where: { orderId: id },
-      data: { ...record, codAmount: prepaid ? 0 : record.codAmount },
-    });
+    if (Object.keys(record).length) {
+      await tx.shippingRecord.update({ where: { orderId: id }, data: record });
+    }
     if (completed && record.actualReturnShippingFee !== undefined) {
       await tx.expense.update({
         where: { sourceId: this.returnKey(id, completed) },
         data: { amount: record.actualReturnShippingFee },
       });
     }
-    return saved;
   }
   updateShipping(id: string, raw: unknown) {
     const record = input(shipping, raw);
     return this.store.write(async (tx) => {
       const current = await this.get(id, tx);
-      return this.saveShipping(
-        tx,
-        id,
-        current.returnCompletedAt,
-        current.paymentMethod === "PREPAID",
-        record,
-      );
+      await tx.salesOrder.update({
+        where: { id },
+        data: { updatedAt: this.changedAt(current.updatedAt) },
+      });
+      await this.saveShipping(tx, id, current.returnCompletedAt, record);
+      return (await this.get(id, tx)).shipping;
     });
+  }
+  private changedAt(previous: Date) {
+    return new Date(Math.max(Date.now(), previous.getTime() + 1));
   }
   private returnKey(id: string, completed: Date) {
     return id + "/" + completed.toISOString();
@@ -221,8 +305,11 @@ export class OrdersService {
     const {
       targetStatus: next,
       expectedStatus,
+      expectedUpdatedAt,
       expectedShippedAt,
       goodsBackAtShop,
+      confirmDeliveryCorrection,
+      confirmReturnCorrection,
       targetColumn,
       actualReturnShippingFee: fee,
     } = input(transition, raw);
@@ -241,7 +328,40 @@ export class OrdersService {
         );
       if (!validTransition(current.status, targetColumn, next))
         conflict("ORDER_TRANSITION_INVALID", "Transition is unavailable.");
-      const backToNew = next === "NEW" && current.column === "SHIPPING";
+      const correctReturn =
+        current.column === "RETURN" && targetColumn !== "RETURN";
+      const correctDelivery =
+        current.status === "DELIVERED" && next === "WAITING";
+      const backToNew =
+        next === "NEW" && (current.column === "SHIPPING" || correctReturn);
+      if (correctDelivery && confirmDeliveryCorrection !== true)
+        conflict(
+          "DELIVERY_CORRECTION_CONFIRMATION_REQUIRED",
+          "Cần xác nhận đơn đã được đánh dấu giao nhầm và hàng vẫn ở shop.",
+        );
+      if (
+        correctDelivery &&
+        (!expectedUpdatedAt ||
+          Date.parse(expectedUpdatedAt) !== current.updatedAt.getTime())
+      )
+        conflict(
+          "ORDER_DELIVERY_CORRECTION_CHANGED",
+          "Đơn đã thay đổi. Hãy tải lại đơn trước khi xác nhận điều chỉnh.",
+        );
+      if (correctReturn && confirmReturnCorrection !== true)
+        conflict(
+          "RETURN_CORRECTION_CONFIRMATION_REQUIRED",
+          "Cần xác nhận trước khi chuyển đơn ra khỏi cột Hoàn hàng.",
+        );
+      if (
+        correctReturn &&
+        expectedUpdatedAt &&
+        Date.parse(expectedUpdatedAt) !== current.updatedAt.getTime()
+      )
+        conflict(
+          "ORDER_RETURN_CORRECTION_CHANGED",
+          "Đơn đã thay đổi. Hãy tải lại đơn trước khi xác nhận điều chỉnh.",
+        );
       if (
         backToNew &&
         current.status === "IN_TRANSIT" &&
@@ -262,40 +382,67 @@ export class OrdersService {
           "ORDER_TRANSITION_INVALID",
           "Lần bàn giao đã thay đổi. Hãy tải lại đơn và xác nhận hàng đã về shop.",
         );
-      if (["IN_TRANSIT", "DELIVERED"].includes(next)) {
-        const short = current.items.find(
-          (i) => i.quantity !== i.allocatedQuantity,
-        );
-        if (short)
-          conflict(
-            "ORDER_STOCK_INSUFFICIENT",
-            "Order contains uncovered demand.",
-            {
-              skuId: short.skuId,
-              required: short.quantity,
-              allocated: short.allocatedQuantity,
-            },
-          );
+      const skus = current.items.map((i) => i.skuId);
+      const requiresStock = next === "IN_TRANSIT" || next === "DELIVERED";
+      const reacquireStock =
+        current.status === "RETURN_COMPLETED" && requiresStock;
+      if (requiresStock && !reacquireStock)
+        requireFullAllocation(current.items);
+      const shippingPriority =
+        next === "WAITING" || reacquireStock
+          ? await this.bottom(tx, "shippingPriority")
+          : backToNew
+            ? 0
+            : undefined;
+      if (reacquireStock) {
+        // Rejoin the shipping queue before pinning any stock as a handoff.
+        await tx.salesOrder.update({
+          where: { id },
+          data: { status: "WAITING", shippingPriority },
+        });
+        await this.store.reconcile(tx, skus);
+        requireFullAllocation((await this.get(id, tx)).items);
       }
       const now = new Date();
+      const deliveredAt =
+        next === "DELIVERED"
+          ? ((correctReturn
+              ? (current.deliveredAt ?? current.shipping?.deliveredAt)
+              : null) ?? now)
+          : correctReturn || correctDelivery
+            ? null
+            : undefined;
+      const shippedAt =
+        correctReturn && requiresStock
+          ? (current.shipping?.shippedAt ?? now)
+          : next === "IN_TRANSIT"
+            ? now
+            : backToNew ||
+                correctDelivery ||
+                (correctReturn && next === "WAITING")
+              ? null
+              : undefined;
       await tx.salesOrder.update({
         where: { id },
         data: {
           status: next,
+          updatedAt: this.changedAt(current.updatedAt),
           newColumnSortOrder: backToNew
             ? await this.bottom(tx, "newColumnSortOrder")
             : undefined,
-          shippingPriority:
-            next === "WAITING"
-              ? await this.bottom(tx, "shippingPriority")
-              : backToNew
-                ? 0
+          shippingPriority,
+          deliveredAt,
+          returnCompletedAt:
+            next === "RETURN_COMPLETED"
+              ? now
+              : correctReturn
+                ? null
                 : undefined,
-          deliveredAt: next === "DELIVERED" ? now : undefined,
-          returnCompletedAt: next === "RETURN_COMPLETED" ? now : undefined,
         },
       });
       if (
+        correctReturn ||
+        correctDelivery ||
         backToNew ||
         next === "IN_TRANSIT" ||
         next === "DELIVERED" ||
@@ -304,11 +451,10 @@ export class OrdersService {
         await tx.shippingRecord.update({
           where: { orderId: id },
           data: {
-            shippedAt:
-              next === "IN_TRANSIT" ? now : backToNew ? null : undefined,
-            deliveredAt: next === "DELIVERED" ? now : undefined,
+            shippedAt,
+            deliveredAt,
             actualReturnShippingFee:
-              next === "RETURN_COMPLETED" ? fee : undefined,
+              next === "RETURN_COMPLETED" ? fee : correctReturn ? 0 : undefined,
           },
         });
       }
@@ -323,10 +469,15 @@ export class OrdersService {
           },
         });
       }
-      await this.store.reconcile(
-        tx,
-        current.items.map((i) => i.skuId),
-      );
+      if (correctReturn && current.returnCompletedAt) {
+        await tx.expense.deleteMany({
+          where: {
+            sourceType: "RETURN_SHIPPING",
+            sourceId: this.returnKey(id, current.returnCompletedAt),
+          },
+        });
+      }
+      await this.store.reconcile(tx, skus);
       return this.get(id, tx);
     });
   }
@@ -385,7 +536,11 @@ export class OrdersService {
     return this.store.write(async (tx) => {
       const current = await tx.salesOrder.findMany({
         where: { status: { in: newStates } },
-        select: { id: true, items: { select: { skuId: true } } },
+        select: {
+          id: true,
+          newColumnSortOrder: true,
+          items: { select: { skuId: true } },
+        },
       });
       const ids = new Set(orderIds);
       if (
@@ -398,7 +553,11 @@ export class OrdersService {
           "Refresh the board before reordering.",
         );
       }
+      const ranks = new Map(
+        current.map((order) => [order.id, order.newColumnSortOrder]),
+      );
       for (const [index, id] of orderIds.entries()) {
+        if (ranks.get(id) === index + 1) continue;
         await tx.salesOrder.update({
           where: { id },
           data: { newColumnSortOrder: index + 1 },

@@ -164,10 +164,13 @@ test(
         product.skus.map((sku) => sku.images),
         [[], []],
       );
+      const category = "Category-" + randomUUID();
+      const dimension = "Dimension-" + randomUUID();
       const automatic = {
         name: "Synthetic automatic codes",
+        category,
         skus: [
-          { color: "Red", size: "S" },
+          { color: "Red", size: dimension },
           { color: "Red", size: "M" },
         ],
       };
@@ -176,6 +179,31 @@ test(
         check("/products", "POST", automatic, 201),
       ]);
       try {
+        const parameter = new URLSearchParams({
+          q: category.toLowerCase(),
+          page: "2",
+          pageSize: "1",
+        });
+        const catalogPage = await check(
+          "/products?" + parameter,
+          "GET",
+          undefined,
+          200,
+        );
+        assert.equal(catalogPage.total, 2);
+        assert.deepEqual(
+          catalogPage.items.map((item) => item.code),
+          [created.map((entry) => entry.code).sort()[1]],
+        );
+        parameter.set("q", dimension.toLowerCase());
+        const skusBySize = await check(
+          "/skus?" + parameter,
+          "GET",
+          undefined,
+          200,
+        );
+        assert.equal(skusBySize.total, 2);
+        assert.equal(skusBySize.items[0].size, dimension);
         for (const entry of created) {
           assert.match(entry.code, /^SP-[A-F0-9]{12}$/);
           for (const sku of entry.skus)

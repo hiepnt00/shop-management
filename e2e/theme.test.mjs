@@ -5,6 +5,12 @@ import { chromium } from "playwright-core";
 
 const baseURL = process.env.SHOP_BROWSER_TEST_URL;
 const themes = ["green", "dark", "blue", "amber"];
+const labels = {
+  green: "Xanh lá",
+  dark: "Tối",
+  blue: "Xanh dương",
+  amber: "Vàng nâu",
+};
 
 function luminance(rgb) {
   const channels = rgb.map((channel) => channel / 255);
@@ -69,11 +75,17 @@ test(
       });
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      const picker = page.getByRole("combobox", {
-        name: "Giao diện",
-        exact: true,
-      });
-      const nav = page.getByRole("navigation");
+      const picker = page.getByRole("button", { name: /^Giao diện hiện tại:/ });
+      const themeOptions = page.getByRole("group", { name: "Chọn giao diện" });
+      const currentTheme = () =>
+        picker.locator(".theme-swatch").getAttribute("data-swatch");
+      async function pickTheme(theme) {
+        await picker.click();
+        await themeOptions
+          .getByRole("button", { name: labels[theme], exact: true })
+          .click();
+      }
+      const nav = page.getByRole("navigation", { name: "Điều hướng chính" });
       const heading = (name) =>
         page.getByRole("heading", { name, exact: true, level: 1 });
       const login = () => heading("Đăng nhập");
@@ -92,6 +104,18 @@ test(
         await heading(
           section === "Dashboard" ? "Tổng quan cửa hàng" : section,
         ).waitFor();
+      }
+
+      async function searchList(label, endpoint, keyword) {
+        const matched = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname === `/api/v1/${endpoint}` &&
+            url.searchParams.get("q") === keyword
+          );
+        });
+        await page.getByRole("searchbox", { name: label }).fill(keyword);
+        assert.ok((await matched).ok());
       }
 
       async function closeSheet() {
@@ -114,9 +138,25 @@ test(
       await page.evaluate(() => localStorage.setItem("shop-theme", "unknown"));
       await page.reload();
       await login().waitFor();
-      assert.equal(await picker.inputValue(), "green");
-      assert.equal(await picker.locator("option").count(), 4);
-      await picker.selectOption("dark");
+      assert.equal(await currentTheme(), "green");
+      await picker.click();
+      const swatches = new Set();
+      for (const theme of themes) {
+        const option = themeOptions.getByRole("button", {
+          name: labels[theme],
+          exact: true,
+        });
+        const swatch = option.locator(".theme-swatch");
+        assert.equal(await swatch.getAttribute("data-swatch"), theme);
+        swatches.add(
+          await swatch.evaluate((el) => getComputedStyle(el).backgroundImage),
+        );
+      }
+      assert.equal(swatches.size, 4);
+      assert.ok(!swatches.has("none"));
+      await page.keyboard.press("Escape");
+      await themeOptions.waitFor({ state: "hidden" });
+      await pickTheme("dark");
       await checkContrast(login(), "dark login heading");
       await checkContrast(
         page.getByRole("button", { name: "Đăng nhập" }),
@@ -170,7 +210,7 @@ test(
         shippingAddress: "Địa chỉ kiểm thử",
         items: [{ skuId, quantity: 1, unitSalePrice: 100 }],
       });
-      const expense = await post("/expenses", {
+      await post("/expenses", {
         expenseDate: new Date().toISOString().slice(0, 10),
         amount: 12500,
         description: fixture,
@@ -179,7 +219,7 @@ test(
       const backgrounds = new Set();
       const accents = new Set();
       for (const theme of themes) {
-        await picker.selectOption(theme);
+        await pickTheme(theme);
         assert.equal(await html.getAttribute("data-theme"), theme);
         assert.equal(
           await html.evaluate((el) => getComputedStyle(el).colorScheme),
@@ -230,8 +270,10 @@ test(
         );
 
         await open("Đơn hàng");
-        await page.getByLabel("Tìm đơn hàng").fill(fixture);
-        const card = page.locator(".order-card").filter({ hasText: fixture });
+        await searchList("Tìm đơn hàng", "orders", fixture);
+        const cards = page.locator(".order-card");
+        await cards.nth(1).waitFor({ state: "detached" });
+        const card = cards.filter({ hasText: fixture });
         await checkContrast(
           card.locator(".card-main strong"),
           theme + " order card",
@@ -261,6 +303,7 @@ test(
         await closeSheet();
 
         await open("Sản phẩm");
+        await searchList("Tìm sản phẩm", "products", fixture);
         const row = page.getByRole("row").filter({ hasText: fixture });
         await checkContrast(row.locator("b"), theme + " table row");
         await row.getByRole("button", { name: "Chỉnh sửa" }).click();
@@ -290,6 +333,7 @@ test(
           await open(section);
           await checkContrast(heading(section), theme + " " + section);
         }
+        await searchList("Tìm chi phí phát sinh", "expenses", fixture);
         await checkContrast(
           page
             .getByRole("row")
@@ -302,16 +346,23 @@ test(
       assert.equal(backgrounds.size, 4);
       assert.equal(accents.size, 4);
 
+      const sidebar = page.locator("#shop-sidebar");
+      const expandedWidth = (await sidebar.boundingBox()).width;
+      await page.getByRole("button", { name: "Thu gọn thanh bên" }).click();
+      assert.ok((await sidebar.boundingBox()).width < expandedWidth / 2);
+      await open("Đơn hàng");
       await page.reload();
       await heading("Tổng quan cửa hàng").waitFor();
-      assert.equal(await picker.inputValue(), "amber");
+      assert.equal(await currentTheme(), "amber");
+      await page.getByRole("button", { name: "Mở rộng thanh bên" }).click();
+      assert.equal((await sidebar.boundingBox()).width, expandedWidth);
       await page.setViewportSize({ width: 320, height: 568 });
       await nav.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Mở trình đơn" }).focus();
       await page.keyboard.press("Tab");
       assert.ok(await picker.evaluate((el) => document.activeElement === el));
       for (const theme of themes) {
-        await picker.selectOption(theme);
+        await pickTheme(theme);
         const bounds = await picker.boundingBox();
         assert.ok(bounds.x > 160 && bounds.x + bounds.width <= 320);
         await open("Sản phẩm");
@@ -322,15 +373,40 @@ test(
         await closeSheet();
       }
 
-      const deleted = await page.request.delete(
-        "/api/v1/expenses/" + expense.id,
-        { headers },
-      );
-      assert.ok(deleted.ok());
+      await open("Chi phí phát sinh");
+      await searchList("Tìm chi phí phát sinh", "expenses", fixture);
+      const expenseRow = page.getByRole("row").filter({ hasText: fixture });
+      await expenseRow
+        .getByRole("button", { name: "Xóa", exact: true })
+        .click();
+      const confirm = page.getByRole("dialog", { name: "Xóa khoản chi" });
+      const confirmBounds = await confirm.boundingBox();
+      assert.ok(confirmBounds.height < 300 && confirmBounds.width <= 320);
+      assert.ok(confirmBounds.y > 90 && confirmBounds.x >= 0);
+      await confirm.getByRole("button", { name: "Xóa khoản chi" }).click();
+      await confirm.waitFor({ state: "hidden" });
+      await expenseRow.waitFor({ state: "hidden" });
+      const toast = page.locator('.toast[role="status"]');
+      await toast.waitFor();
+      const placement = await toast.evaluate((el) => {
+        const css = getComputedStyle(el);
+        const bounds = el.getBoundingClientRect();
+        return {
+          top: parseInt(css.top, 10),
+          center: bounds.x + bounds.width / 2,
+          animation: css.animationName,
+        };
+      });
+      assert.equal(placement.top, 12);
+      assert.ok(Math.abs(placement.center - 160) < 2);
+      assert.equal(placement.animation, "toast-enter");
+      const started = performance.now();
+      await toast.waitFor({ state: "hidden", timeout: 7000 });
+      assert.ok(performance.now() - started >= 4500);
       await page.getByRole("button", { name: "Mở trình đơn" }).click();
       await page.getByRole("button", { name: "Đăng xuất" }).click();
       await login().waitFor();
-      assert.equal(await picker.inputValue(), "amber");
+      assert.equal(await currentTheme(), "amber");
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();
