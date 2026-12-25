@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { AlertCircle, LoaderCircle, PackageOpen, X } from "lucide-react";
 import { Button } from "./ui/button";
 import { Modal } from "./Modal";
@@ -38,28 +38,38 @@ export function Panel({
   children,
   onClose,
   footer,
+  headerAction,
   wide = false,
+  compact = false,
   preventFileDrop,
+  toastDialogId,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
+  headerAction?: ReactNode;
   wide?: boolean;
+  compact?: boolean;
   preventFileDrop?: boolean;
+  toastDialogId?: string;
 }) {
   return (
     <Modal
-      className={wide ? "sheet wide" : "sheet"}
+      className={compact ? "sheet compact" : wide ? "sheet wide" : "sheet"}
       label={title}
       onClose={onClose}
       preventFileDrop={preventFileDrop}
+      toastDialogId={toastDialogId}
     >
       <div className="sheet-head">
         <h2>{title}</h2>
-        <Button variant="ghost" aria-label="Đóng" onClick={onClose}>
-          <X size={18} />
-        </Button>
+        <div className="sheet-head-actions">
+          {headerAction}
+          <Button variant="ghost" aria-label="Đóng" onClick={onClose}>
+            <X size={18} />
+          </Button>
+        </div>
       </div>
       <div className="sheet-body">{children}</div>
       {footer && <div className="form-footer">{footer}</div>}
@@ -73,6 +83,7 @@ export function Field({
   change,
   type = "text",
   required = false,
+  error,
   min,
   max,
 }: {
@@ -82,23 +93,36 @@ export function Field({
   change: (value: string) => void;
   type?: string;
   required?: boolean;
+  error?: string;
   min?: number | string;
   max?: number | string;
 }) {
+  const id = useId();
   return (
     <label>
-      {label}
+      <span id={`${id}-label`}>{label}</span>
       <input
         name={name}
         type={type}
         value={value}
         onChange={(e) => change(e.target.value)}
-        required={required}
+        aria-labelledby={`${id}-label`}
+        aria-required={required || undefined}
+        aria-invalid={!!error || undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
         min={min}
         max={max}
         step={type === "number" ? 1 : undefined}
       />
+      {error && <FieldError id={`${id}-error`} message={error} />}
     </label>
+  );
+}
+export function FieldError({ id, message }: { id?: string; message: string }) {
+  return (
+    <small className="field-error" id={id}>
+      {message}
+    </small>
   );
 }
 export function Save({ busy, form }: { busy: boolean; form: string }) {
@@ -135,11 +159,13 @@ export function DayRange({
   to,
   setFrom,
   setTo,
+  clearLabel = "Tất cả thời gian",
 }: {
   from: string;
   to: string;
   setFrom: (v: string) => void;
   setTo: (v: string) => void;
+  clearLabel?: string;
 }) {
   return (
     <div className="dates">
@@ -160,12 +186,13 @@ export function DayRange({
       {(from || to) && (
         <Button
           variant="ghost"
+          aria-label="Tất cả thời gian"
           onClick={() => {
             setFrom("");
             setTo("");
           }}
         >
-          Tất cả thời gian
+          {clearLabel}
         </Button>
       )}
     </div>

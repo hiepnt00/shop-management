@@ -37,7 +37,11 @@ No order status history table.
 Sale price is entered per order item and is not overwritten by product default price. Image is not snapshotted.
 
 ### ShippingRecord
-`id, orderId(unique), carrierName?, trackingCode?, shippedAt?, deliveredAt?, shippingFee?, shippingPayer(SHOP|CUSTOMER)?, codAmount(default 0 for prepaid), actualReturnShippingFee?, note?, createdAt, updatedAt`
+`id, orderId(unique), carrierName?, trackingCode?, shippedAt?, deliveredAt?, shippingFee?, shippingPayer(SHOP|CUSTOMER)?, codAmount(legacy), customerShippingFee(legacy), actualReturnShippingFee?, note?, createdAt, updatedAt`
+
+The API derives COD and the customer-paid share from current order lines,
+payment method, `shippingFee` and `shippingPayer`. The stored legacy amounts
+are retained in the schema for compatibility.
 One-to-one with order.
 
 ### InventoryAllocation

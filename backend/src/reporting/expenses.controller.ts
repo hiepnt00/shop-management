@@ -9,8 +9,10 @@ import {
   Post,
   Query,
 } from "@nestjs/common";
-import { z } from "zod";
+import { Prisma } from "@prisma/client";
+import { contains, listQuery, readList, slice } from "../common/list-query";
 import { PrismaService } from "../common/prisma.service";
+import { dateRange } from "../domain/inputs";
 import {
   adInput,
   adMetrics,
@@ -21,10 +23,9 @@ import {
   rangeFilter,
 } from "./finance";
 
-function pagination(page?: string, limit?: string) {
-  const p = parse(z.coerce.number().int().min(1).max(1000000), page ?? 1);
-  const take = parse(z.coerce.number().int().min(1).max(500), limit ?? 100);
-  return { skip: (p - 1) * take, take };
+function amountSearch(q: string) {
+  const amount = /^\d{1,10}$/.test(q) ? Number(q) : null;
+  return amount !== null && amount <= 2147483647 ? { amount } : undefined;
 }
 
 @Controller("expenses")
@@ -32,21 +33,28 @@ export class ExpenseController {
   constructor(private readonly db: PrismaService) {}
 
   @Get()
-  async list(
-    @Query("from") from?: string,
-    @Query("to") to?: string,
-    @Query("page") page?: string,
-    @Query("limit") limit?: string,
-  ) {
-    const rows = await this.db.expense.findMany({
-      ...pagination(page, limit),
-      where: { expenseDate: rangeFilter(from, to) },
-      orderBy: [{ expenseDate: "desc" }, { id: "asc" }],
-    });
-    return rows.map((row) => ({
-      ...row,
-      expenseDate: dayKey(row.expenseDate),
-    }));
+  list(@Query() raw: unknown) {
+    const query = parse(listQuery, raw);
+    const { from, to } = parse(dateRange, raw);
+    const amount = amountSearch(query.q);
+    const where: Prisma.ExpenseWhereInput = {
+      expenseDate: rangeFilter(from, to),
+      OR: query.q
+        ? [{ description: contains(query.q) }, ...(amount ? [amount] : [])]
+        : undefined,
+    };
+    return readList(
+      this.db,
+      query,
+      this.db.expense.findMany({
+        ...slice(query),
+        where,
+        orderBy: [{ expenseDate: "desc" }, { id: "asc" }],
+      }),
+      this.db.expense.count({ where }),
+      (rows) =>
+        rows.map((row) => ({ ...row, expenseDate: dayKey(row.expenseDate) })),
+    );
   }
   @Post()
   create(@Body() body: unknown) {
@@ -81,22 +89,37 @@ export class AdvertisingController {
   constructor(private readonly db: PrismaService) {}
 
   @Get()
-  async list(
-    @Query("from") from?: string,
-    @Query("to") to?: string,
-    @Query("page") page?: string,
-    @Query("limit") limit?: string,
-  ) {
-    const rows = await this.db.advertisingExpense.findMany({
-      ...pagination(page, limit),
-      where: { expenseDate: rangeFilter(from, to) },
-      orderBy: [{ expenseDate: "desc" }, { id: "asc" }],
-    });
-    return rows.map((row) => ({
-      ...row,
-      expenseDate: dayKey(row.expenseDate),
-      ...adMetrics(row),
-    }));
+  list(@Query() raw: unknown) {
+    const query = parse(listQuery, raw);
+    const { from, to } = parse(dateRange, raw);
+    const match = contains(query.q);
+    const amount = amountSearch(query.q);
+    const where: Prisma.AdvertisingExpenseWhereInput = {
+      expenseDate: rangeFilter(from, to),
+      OR: query.q
+        ? [
+            { campaignName: match },
+            { adName: match },
+            ...(amount ? [amount] : []),
+          ]
+        : undefined,
+    };
+    return readList(
+      this.db,
+      query,
+      this.db.advertisingExpense.findMany({
+        ...slice(query),
+        where,
+        orderBy: [{ expenseDate: "desc" }, { id: "asc" }],
+      }),
+      this.db.advertisingExpense.count({ where }),
+      (rows) =>
+        rows.map((row) => ({
+          ...row,
+          expenseDate: dayKey(row.expenseDate),
+          ...adMetrics(row),
+        })),
+    );
   }
   @Post()
   create(@Body() body: unknown) {

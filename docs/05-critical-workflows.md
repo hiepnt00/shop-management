@@ -20,13 +20,13 @@
 1. Validate transition.
 2. Read authoritative allocations inside transaction.
 3. Require every order item fully allocated.
-4. If short, return `409 ORDER_STOCK_INSUFFICIENT`.
+4. If short, return `409 ORDER_STOCK_INSUFFICIENT` with an aggregate for each missing SKU and enough information to identify it by product, color and size.
 5. Otherwise set In Transit. This means actual carrier handoff.
 
 ## Shipping → New
 
 1. Read the current order while holding the inventory writer lock.
-2. For an In Transit order, require the operator to confirm the goods have physically arrived back at the shop. Match the handoff timestamp they saw to the active shipping record.
+2. For an In Transit order, use the operator's move as confirmation that the goods have physically arrived back at the shop. Match the handoff timestamp they saw to the active shipping record.
 3. Set the order to New/NEW at the bottom of manual priority, clear the current handoff time and retain its single shipping record, carrier, tracking and COD.
 4. Reconcile affected SKUs in the same transaction. Waiting and other higher-priority demand can take the released allocation. This correction does not create a return-shipping expense.
 
@@ -36,12 +36,20 @@
 3. Set Delivered and `deliveredAt`.
 4. Recognize revenue at this timestamp.
 5. Recognize FIFO COGS.
-6. For COD, treat money as received; prepaid COD is zero.
+6. Record the derived collection in the Dashboard. Include merchandise for COD orders and include outbound freight only when the customer pays it.
 7. Commit atomically.
 
+## Correct a mistaken delivery
+Selecting Shipping for a Delivered order confirms the goods are back at the
+shop. The API checks the confirmation flag and order version under the inventory writer lock.
+It clears the delivery and handoff timestamps, moves the order to Waiting at
+the end of Shipping priority, and reconciles allocation and reports together.
+Waiting can show a shortage if earlier orders take priority. The shipping
+record and its entered fee are retained.
+
 ## Receive stock
-For each affected SKU:
-1. Create/update lot from actual received quantity.
+Confirm the whole quantity entered on the receipt by default. For each affected SKU:
+1. Create/update lot from the received quantity.
 2. Demand priority: Shipping (including Waiting), then New in manual order.
 3. Allocate physical units to demand.
 4. Assign FIFO lots oldest first.
@@ -49,6 +57,12 @@ For each affected SKU:
 6. Uncovered quantity remains shortage with temporary COGS zero.
 7. Update current allocation and inventory projection.
 8. Commit atomically.
+
+To correct a receipt accidentally marked as received, confirm the undo, move
+the receipt to Draft, clear its receipt time and quantities received, and remove
+its lots. Replay FIFO for impacted SKUs and preserve existing delivery facts.
+Uncovered demand becomes shortage. Confirming again creates stock at the new
+confirmation time.
 
 ## Cancel
 1. Mark cancelled; set current `cancelledAt = now`.
@@ -83,6 +97,17 @@ For each affected SKU:
 7. Create one Expense: date = completion time, amount = actual return shipping fee, note `Phí vận chuyển hoàn hàng`.
 8. Use unique source linkage to prevent duplicate expense.
 9. Commit atomically.
+
+## Correct a mistaken return status
+The operator selects the actual state of the goods. New and Waiting receive
+the order at the end of the appropriate queue. These are the default states
+for a drop into New or Shipping. Select In Transit explicitly from the order
+detail when the carrier has the goods. Restoring In Transit or
+Delivered requires full allocation. When undoing a completed return, first
+allocate at the end of Waiting if the destination requires full allocation.
+A shortage rolls back the whole correction. A successful reversal of
+completion removes its linked automatic expense and recalculates inventory and
+reports. Restoring a prior delivery uses its original delivery date.
 
 ## Edit order in any state
 1. Load current state and affected SKUs.

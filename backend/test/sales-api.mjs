@@ -41,14 +41,19 @@ test(
       const line = {
         skuId,
         orderedQuantity: quantity,
-        receivedQuantity: quantity,
         unitCost,
       };
       const draft = await request("/purchase-receipts", "POST", {
         supplierName: "Fixture",
         lines: [line],
       });
-      return request("/purchase-receipts/" + draft.id + "/confirm", "POST", {});
+      const received = await request(
+        "/purchase-receipts/" + draft.id + "/confirm",
+        "POST",
+        {},
+      );
+      assert.equal(received.lines[0].receivedQuantity, quantity);
+      return received;
     }
     const early = await receive(10, 100000);
     await receive(20, 110000);
@@ -83,6 +88,19 @@ test(
       (await request("/dashboard/summary")).profit,
       before.profit - 20000,
     );
+    const receiptPath = "/purchase-receipts/" + early.id;
+    const reopened = await request(receiptPath + "/unconfirm", "POST", {
+      expectedReceivedAt: early.receivedAt,
+    });
+    assert.equal(reopened.status, "DRAFT");
+    assert.equal(reopened.receivedAt, null);
+    assert.equal(reopened.lines[0].receivedQuantity, 0);
+    const repriced = await request(path);
+    assert.equal(repriced.deliveredAt, delivered.deliveredAt);
+    assert.equal(repriced.items[0].cogs, 1320000);
+    await request(receiptPath + "/confirm", "POST", {
+      lines: [{ id: reopened.lines[0].id, receivedQuantity: 8 }],
+    });
     const returning = await move("RETURN", "RETURNING");
     assert.equal(returning.items[0].allocatedQuantity, 12);
     assert.equal(
@@ -105,5 +123,18 @@ test(
       (s) => s.skuId === skuId,
     );
     assert.equal(inventory.available, 28);
+    const restored = await move("DELIVERED", "DELIVERED", {
+      expectedStatus: "RETURN_COMPLETED",
+      confirmReturnCorrection: true,
+    });
+    assert.equal(restored.deliveredAt, delivered.deliveredAt);
+    assert.equal(restored.items[0].allocatedQuantity, 12);
+    assert.equal(restored.returnCompletedAt, null);
+    assert.equal(restored.shipping.actualReturnShippingFee, 0);
+    assert.ok(
+      (await request("/expenses?limit=500")).every(
+        (expense) => expense.id !== generated[0].id,
+      ),
+    );
   },
 );

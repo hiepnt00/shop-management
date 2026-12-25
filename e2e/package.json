@@ -2,7 +2,7 @@
   "name": "shop-management-browser-tests",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test browser.test.mjs responsive.test.mjs kanban.test.mjs theme.test.mjs" },
+  "scripts": { "test": "node --test browser.test.mjs responsive.test.mjs kanban.test.mjs theme.test.mjs receipt-confirm.test.mjs lists.test.mjs" },
   "devDependencies": { "playwright-core": "1.56.1" }
 }
 

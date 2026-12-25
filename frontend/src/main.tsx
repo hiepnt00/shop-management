@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import {
@@ -7,6 +8,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { z } from "zod";
 import {
   ArrowRight,
   BarChart3,
@@ -26,16 +28,26 @@ import {
   Package,
   PackageX,
   PanelLeftClose,
+  PanelLeftOpen,
   Receipt,
   Store,
   Truck,
   Wallet,
   X,
 } from "lucide-react";
-import { store, views, navigate, notify, type State } from "./store";
+import {
+  store,
+  views,
+  navigate,
+  notify,
+  type State,
+  type Toast,
+} from "./store";
 import { api, ApiError, useRead } from "./lib/api";
 import { Button } from "./components/ui/button";
-import { Load } from "./components/common";
+import { FieldError, Load } from "./components/common";
+import { requiredText, useFormValidation } from "./lib/form-validation";
+import { ConfirmProvider } from "./components/ConfirmDialog";
 import { ThemePicker, type ThemePickerProps } from "./components/ThemePicker";
 import { Catalog } from "./features/catalog";
 import { Inventory, Receipts } from "./features/stock";
@@ -75,13 +87,32 @@ function Brand() {
     </div>
   );
 }
+const loginForm = z.object({
+  username: requiredText("Tên đăng nhập", 128),
+  password: z
+    .string()
+    .min(1, "Nhập mật khẩu.")
+    .refine(
+      (password) => new TextEncoder().encode(password).length <= 72,
+      "Mật khẩu vượt quá độ dài cho phép.",
+    ),
+});
+
 function Login(themePicker: ThemePickerProps) {
+  const id = useId();
+  const { errors, validate } = useFormValidation();
+  const pendingCredentials = useRef<z.output<typeof loginForm>>();
   const [username, user] = useState(""),
     [password, pass] = useState(""),
     [reveal, setReveal] = useState(false);
   const query = useQueryClient();
   const login = useMutation({
-    mutationFn: () => api<User>("/auth/login", "POST", { username, password }),
+    mutationFn: () => {
+      const credentials = pendingCredentials.current;
+      pendingCredentials.current = undefined;
+      if (!credentials) throw new Error("Nhập thông tin đăng nhập.");
+      return api<User>("/auth/login", "POST", credentials);
+    },
     onSuccess: async () => {
       pass("");
       await query.invalidateQueries({ queryKey: ["/auth/me"] });
@@ -109,26 +140,52 @@ function Login(themePicker: ThemePickerProps) {
           <p className="muted">Truy cập tài khoản quản lý cửa hàng.</p>
         </div>
         <form
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            login.mutate();
+            if (login.isPending) return;
+            const credentials = validate(
+              loginForm,
+              { username, password },
+              e.currentTarget,
+            );
+            if (credentials) {
+              pendingCredentials.current = credentials;
+              login.mutate();
+            }
           }}
         >
           <label>
-            Tên đăng nhập
+            <span id={`${id}-username`}>Tên đăng nhập</span>
             <input
               autoFocus
-              required
+              aria-labelledby={`${id}-username`}
+              aria-required="true"
+              aria-invalid={!!errors.username || undefined}
+              aria-describedby={
+                errors.username ? `${id}-username-error` : undefined
+              }
               autoComplete="username"
               value={username}
               onChange={(e) => user(e.target.value)}
             />
+            {errors.username && (
+              <FieldError
+                id={`${id}-username-error`}
+                message={errors.username}
+              />
+            )}
           </label>
           <label>
-            Mật khẩu
+            <span id={`${id}-password`}>Mật khẩu</span>
             <div className="password">
               <input
-                required
+                aria-labelledby={`${id}-password`}
+                aria-required="true"
+                aria-invalid={!!errors.password || undefined}
+                aria-describedby={
+                  errors.password ? `${id}-password-error` : undefined
+                }
                 autoComplete="current-password"
                 type={reveal ? "text" : "password"}
                 value={password}
@@ -142,6 +199,12 @@ function Login(themePicker: ThemePickerProps) {
                 {reveal ? <EyeOff size={17} /> : <Eye size={17} />}
               </button>
             </div>
+            {errors.password && (
+              <FieldError
+                id={`${id}-password-error`}
+                message={errors.password}
+              />
+            )}
           </label>
           <Load loading={false} error={login.error} />
           <Button type="submit" disabled={login.isPending}>
@@ -153,15 +216,96 @@ function Login(themePicker: ThemePickerProps) {
     </main>
   );
 }
+function Notification({ toast }: { toast: Toast }) {
+  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
+  const [closing, setClosing] = useState(false);
+  const dispatch = useDispatch();
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setClosing(true), 5000);
+    return () => window.clearTimeout(timeout);
+  }, []);
+  useEffect(() => {
+    if (!closing) return;
+    const timeout = window.setTimeout(() => dispatch(notify(null)), 220);
+    return () => window.clearTimeout(timeout);
+  }, [closing, dispatch]);
+  useLayoutEffect(() => {
+    function updateHost() {
+      const focusedDialog =
+        document.activeElement?.closest<HTMLDialogElement>("dialog:modal");
+      const openDialogs = Array.from(
+        document.querySelectorAll<HTMLDialogElement>("dialog:modal"),
+      );
+      const requestedDialog = openDialogs.find(
+        (el) => el.dataset.toastDialogId === toast.dialogId,
+      );
+      setDialog(
+        focusedDialog ??
+          (toast.dialogId ? requestedDialog : undefined) ??
+          openDialogs.at(-1) ??
+          null,
+      );
+    }
+    updateHost();
+    const observer = new MutationObserver(updateHost);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["open"],
+    });
+    return () => observer.disconnect();
+  }, [toast]);
+  const message = (
+    <div
+      className={
+        "toast" +
+        (toast.error ? " error" : "") +
+        (closing ? " toast-closing" : "")
+      }
+      role={toast.error ? "alert" : "status"}
+    >
+      {toast.error ? <CircleAlert size={17} /> : <Check size={17} />}
+      <span
+        className="toast-message"
+        tabIndex={toast.text.includes("\n") ? 0 : undefined}
+      >
+        {toast.text}
+      </span>
+      <button aria-label="Đóng thông báo" onClick={() => setClosing(true)}>
+        <X size={14} />
+      </button>
+    </div>
+  );
+  return dialog ? createPortal(message, dialog) : message;
+}
+
 function Console({
   account,
   ...themePicker
 }: { account: User } & ThemePickerProps) {
   const view = useSelector((s: State) => s.ui.view),
     toast = useSelector((s: State) => s.ui.toast),
+    toastVersion = useSelector((s: State) => s.ui.toastVersion),
     dispatch = useDispatch(),
     qc = useQueryClient();
   const [menu, setMenu] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("shop-sidebar-collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem("shop-sidebar-collapsed", String(next));
+    } catch {
+      // The current layout is still available without browser storage.
+    }
+  }
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", "POST"),
     onSuccess: () => {
@@ -172,19 +316,24 @@ function Console({
     },
     onError: (e: Error) => dispatch(notify({ text: e.message, error: true })),
   });
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => dispatch(notify(null)), 6000);
-    return () => clearTimeout(t);
-  }, [toast, dispatch]);
   const date = new Intl.DateTimeFormat("vi-VN", {
     timeZone: "Asia/Ho_Chi_Minh",
     day: "numeric",
     month: "long",
     year: "numeric",
   }).format(Date.now());
+  const PageIcon =
+    view === "Dashboard" ? BarChart3 : icons[views.indexOf(view)];
+  const pageTitle = (
+    <>
+      <span className="title-icon">
+        <PageIcon />
+      </span>
+      <h1>{view === "Dashboard" ? "Tổng quan cửa hàng" : view}</h1>
+    </>
+  );
   return (
-    <div className="shell">
+    <div className={collapsed ? "shell sidebar-collapsed" : "shell"}>
       {menu && (
         <button
           className="scrim"
@@ -192,7 +341,7 @@ function Console({
           onClick={() => setMenu(false)}
         />
       )}
-      <aside className={menu ? "open" : ""}>
+      <aside id="shop-sidebar" className={menu ? "open" : ""}>
         <Brand />
         <nav aria-label="Điều hướng chính">
           {views.map((v, i) => {
@@ -200,6 +349,8 @@ function Console({
             return (
               <button
                 key={v}
+                aria-label={v}
+                title={v}
                 className={view === v ? "active" : ""}
                 aria-current={view === v ? "page" : undefined}
                 onClick={() => {
@@ -208,8 +359,10 @@ function Console({
                 }}
               >
                 <Icon size={18} />
-                {v}
-                {view === v && <ChevronRight size={15} />}
+                <span className="nav-label">{v}</span>
+                {view === v && (
+                  <ChevronRight className="nav-chevron" size={15} />
+                )}
               </button>
             );
           })}
@@ -241,6 +394,21 @@ function Console({
             >
               {menu ? <PanelLeftClose size={20} /> : <Menu size={20} />}
             </button>
+            <button
+              type="button"
+              className="desktop-sidebar-toggle"
+              aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+              title={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+              aria-expanded={!collapsed}
+              aria-controls="shop-sidebar"
+              onClick={toggleSidebar}
+            >
+              {collapsed ? (
+                <PanelLeftOpen size={19} />
+              ) : (
+                <PanelLeftClose size={19} />
+              )}
+            </button>
             <Store className="breadcrumb-prefix" size={16} />
             <span className="breadcrumb-prefix">Cửa hàng</span>
             <ChevronRight className="breadcrumb-prefix" size={14} />
@@ -255,23 +423,11 @@ function Console({
           </div>
         </header>
         <div className="content">
-          <div className="page-title">
-            <span className="title-icon">
-              {view === "Dashboard" ? (
-                <BarChart3 />
-              ) : (
-                (() => {
-                  const Icon = icons[views.indexOf(view)];
-                  return <Icon />;
-                })()
-              )}
-            </span>
-            <h1>{view === "Dashboard" ? "Tổng quan cửa hàng" : view}</h1>
-          </div>
+          {view !== "Đơn hàng" && <div className="page-title">{pageTitle}</div>}
           {view === "Dashboard" ? (
             <Dashboard />
           ) : view === "Đơn hàng" ? (
-            <Orders key="board" />
+            <Orders key="board" title={pageTitle} />
           ) : view === "Đơn đã hủy" ? (
             <Orders key="cancel" mode="cancelled" />
           ) : view === "Sản phẩm" ? (
@@ -289,21 +445,7 @@ function Console({
           ) : null}
         </div>
       </main>
-      {toast && (
-        <div
-          className={"toast " + (toast.error ? "error" : "")}
-          role={toast.error ? "alert" : "status"}
-        >
-          {toast.error ? <CircleAlert size={17} /> : <Check size={17} />}{" "}
-          {toast.text}
-          <button
-            aria-label="Đóng thông báo"
-            onClick={() => dispatch(notify(null))}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      {toast && <Notification key={toastVersion} toast={toast} />}
     </div>
   );
 }
@@ -328,7 +470,9 @@ function App() {
     return <Login theme={theme} onThemeChange={onThemeChange} />;
   if (q.data)
     return (
-      <Console account={q.data} theme={theme} onThemeChange={onThemeChange} />
+      <ConfirmProvider>
+        <Console account={q.data} theme={theme} onThemeChange={onThemeChange} />
+      </ConfirmProvider>
     );
   return (
     <div className="startup">

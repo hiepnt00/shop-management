@@ -25,6 +25,9 @@ class OrdersController {
   @Post("reorder-new") reorder(@Body() b: unknown) {
     return this.orders.reorder(b);
   }
+  @Get("new-priority") newPriority() {
+    return this.orders.newPriority();
+  }
   @Get(":id") get(@Param("id") id: string) {
     return this.orders.get(id);
   }
@@ -74,6 +77,12 @@ class ReceiptController {
   }
   @Post(":id/confirm") confirm(@Param("id") id: string, @Body() b: unknown) {
     return this.receipts.confirm(id, b);
+  }
+  @Post(":id/unconfirm") unconfirm(
+    @Param("id") id: string,
+    @Body() b: unknown,
+  ) {
+    return this.receipts.unconfirm(id, b);
   }
 }
 @Controller("inventory")

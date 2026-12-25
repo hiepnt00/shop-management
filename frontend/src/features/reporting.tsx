@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Banknote, Landmark, Plus, TrendingUp, Wallet } from "lucide-react";
+import { z } from "zod";
 import {
   DayRange,
   Empty,
@@ -9,9 +10,22 @@ import {
   Save,
   Table,
 } from "../components/common";
+import {
+  ListPagination,
+  ListSearch,
+  useListControls,
+} from "../components/ListControls";
 import { Button } from "../components/ui/button";
-import { useRead, useList, useWrite } from "../lib/api";
+import { useConfirm } from "../components/ConfirmDialog";
+import { useRead, usePagedList, useWrite } from "../lib/api";
 import { labels, localDay, money } from "../lib/domain";
+import {
+  calendarDate,
+  optionalText,
+  requiredText,
+  useFormValidation,
+  wholeNumber,
+} from "../lib/form-validation";
 import type { Expense, ReportInteger, Series, Status, Summary } from "../types";
 function Trend({
   series,
@@ -29,12 +43,17 @@ function Trend({
         <Empty>Chưa có dữ liệu</Empty>
       </section>
     );
-  const values = series.map((r) => Number(r[field])),
-    min = Math.min(0, ...values),
-    max = Math.max(0, ...values);
-  const points = values.map((v, i) => ({
-    x: series.length === 1 ? 175 : 18 + (i * 314) / (series.length - 1),
-    y: 108 - ((v - min) * 88) / (max - min || 1),
+  const values = series.map((row) => Number(row[field]));
+  const min = Math.min(0, ...values);
+  const max = Math.max(0, ...values);
+  const days = series.map((row) => Date.parse(row.date));
+  const start = days[0];
+  const duration = days[days.length - 1] - start;
+  const yAt = (value: number) => 108 - ((value - min) * 88) / (max - min || 1);
+  const zero = yAt(0);
+  const points = values.map((value, index) => ({
+    x: duration ? 18 + ((days[index] - start) * 314) / duration : 175,
+    y: yAt(value),
   }));
   const line = points.map((p) => p.x + "," + p.y).join(" ");
   const color = `var(--chart-${field === "totalExpenses" ? "expenses" : field})`;
@@ -58,15 +77,25 @@ function Trend({
             strokeDasharray="4 4"
           />
         ))}
+        <line
+          x1="18"
+          x2="332"
+          y1={zero}
+          y2={zero}
+          stroke="var(--muted)"
+          strokeOpacity=".55"
+        />
+        <text
+          x="13"
+          y={zero + 3}
+          textAnchor="end"
+          fill="var(--muted)"
+          fontSize="9"
+        >
+          0
+        </text>
         <polygon
-          points={
-            points[0].x +
-            ",108 " +
-            line +
-            " " +
-            points[points.length - 1].x +
-            ",108"
-          }
+          points={`${points[0].x},${zero} ${line} ${points[points.length - 1].x},${zero}`}
           fill={color}
           fillOpacity=".08"
         />
@@ -171,6 +200,7 @@ export function Dashboard() {
         </section>
         <section className="report-panel">
           <h3>Đơn hàng theo trạng thái</h3>
+          <p className="muted">Trạng thái hiện tại của đơn theo ngày đặt.</p>
           <Load loading={by.isPending} error={by.error} />
           {by.data?.length
             ? by.data.map((r) => (
@@ -196,6 +226,53 @@ const adFields = {
   otherCost: "Chi phí khác (₫)",
 };
 type AdNumbers = keyof typeof adFields;
+const expenseForm = z.object({
+  expenseDate: calendarDate("Ngày"),
+  amount: wholeNumber("Số tiền"),
+  description: requiredText("Diễn giải", 1000),
+});
+const optionalAdNumber = (field: AdNumbers) =>
+  wholeNumber(adFields[field], { blank: 0 });
+const adForm = z
+  .object({
+    expenseDate: calendarDate("Ngày"),
+    amount: wholeNumber("Chi tiêu quảng cáo"),
+    campaignName: optionalText("Tên chiến dịch", 250),
+    adName: optionalText("Tên quảng cáo", 250),
+    messageCount: optionalAdNumber("messageCount"),
+    potentialMessages: optionalAdNumber("potentialMessages"),
+    closedOrders: optionalAdNumber("closedOrders"),
+    unitsSold: optionalAdNumber("unitsSold"),
+    revenue: optionalAdNumber("revenue"),
+    unitCost: optionalAdNumber("unitCost"),
+    packagingPerOrder: optionalAdNumber("packagingPerOrder"),
+    otherCost: optionalAdNumber("otherCost"),
+  })
+  .refine(
+    (row) => {
+      const values = [
+        row.revenue,
+        row.unitsSold,
+        row.unitCost,
+        row.closedOrders,
+        row.packagingPerOrder,
+        row.amount,
+        row.otherCost,
+      ];
+      if (!values.every(Number.isSafeInteger)) return true;
+      const net =
+        BigInt(row.revenue) -
+        BigInt(row.unitsSold) * BigInt(row.unitCost) -
+        BigInt(row.closedOrders) * BigInt(row.packagingPerOrder) -
+        BigInt(row.amount) -
+        BigInt(row.otherCost);
+      return Number.isSafeInteger(Number(net));
+    },
+    {
+      path: ["adTotals"],
+      message: "Lãi sau ADS vượt giới hạn. Kiểm tra lại số lượng và chi phí.",
+    },
+  );
 type Entry = Expense &
   Partial<Record<AdNumbers, number>> & {
     campaignName?: string;
@@ -216,12 +293,13 @@ function EntryForm({
   close: () => void;
 }) {
   const formId = useId();
+  const { errors, validate } = useFormValidation();
   const [day, setDay] = useState(localDay(row?.expenseDate)),
     [amount, setAmount] = useState(row?.amount?.toString() || ""),
     [desc, setDesc] = useState(row?.description || "");
   const [campaign, setCampaign] = useState(row?.campaignName || ""),
     [name, setName] = useState(row?.adName || ""),
-    [nums, setNums] = useState<Partial<Record<AdNumbers, number>>>(
+    [nums, setNums] = useState<Partial<Record<AdNumbers, number | string>>>(
       Object.fromEntries(
         Object.keys(adFields).map((k) => [k, row?.[k as AdNumbers] ?? 0]),
       ),
@@ -239,22 +317,42 @@ function EntryForm({
     >
       <form
         id={formId}
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
+          const datesAndAmount = { expenseDate: day, amount };
+          const body = ads
+            ? validate(
+                adForm,
+                {
+                  ...datesAndAmount,
+                  campaignName: campaign,
+                  adName: name,
+                  ...nums,
+                },
+                e.currentTarget,
+              )
+            : validate(
+                expenseForm,
+                { ...datesAndAmount, description: desc },
+                e.currentTarget,
+              );
+          if (!body) return;
           w.mutate({
             path: row ? base + "/" + row.id : base,
             method: row ? "PATCH" : "POST",
-            body: {
-              expenseDate: day,
-              amount: Number(amount),
-              ...(ads
-                ? { campaignName: campaign, adName: name, ...nums }
-                : { description: desc }),
-            },
+            body,
           });
         }}
       >
-        <Field type="date" label="Ngày" required value={day} change={setDay} />
+        <Field
+          type="date"
+          label="Ngày"
+          required
+          value={day}
+          change={setDay}
+          error={errors.expenseDate}
+        />
         <Field
           type="number"
           label={ads ? "Chi tiêu quảng cáo (₫)" : "Số tiền (₫)"}
@@ -262,6 +360,7 @@ function EntryForm({
           required
           value={amount}
           change={setAmount}
+          error={errors.amount}
         />
         {ads ? (
           <>
@@ -269,8 +368,14 @@ function EntryForm({
               label="Tên chiến dịch"
               value={campaign}
               change={setCampaign}
+              error={errors.campaignName}
             />
-            <Field label="Tên quảng cáo" value={name} change={setName} />
+            <Field
+              label="Tên quảng cáo"
+              value={name}
+              change={setName}
+              error={errors.adName}
+            />
             <div className="fields wrap">
               {(Object.keys(adFields) as AdNumbers[]).map((k) => (
                 <Field
@@ -279,13 +384,25 @@ function EntryForm({
                   label={adFields[k]}
                   min={0}
                   value={nums[k] ?? 0}
-                  change={(v) => setNums({ ...nums, [k]: Number(v) })}
+                  change={(v) => setNums({ ...nums, [k]: v })}
+                  error={errors[k]}
                 />
               ))}
             </div>
+            {errors.adTotals && (
+              <p className="notice" role="alert">
+                {errors.adTotals}
+              </p>
+            )}
           </>
         ) : (
-          <Field label="Diễn giải" value={desc} change={setDesc} required />
+          <Field
+            label="Diễn giải"
+            value={desc}
+            change={setDesc}
+            required
+            error={errors.description}
+          />
         )}
         <Load loading={false} error={w.error} />
       </form>
@@ -293,17 +410,19 @@ function EntryForm({
   );
 }
 export function Expenses({ ads = false }: { ads?: boolean }) {
+  const confirm = useConfirm();
+  const { page, setPage, pageSize, setPageSize, search, setSearch, keyword } =
+    useListControls();
   const [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [editing, setEditing] = useState<Entry | "new" | null>(null);
   const path = ads ? "/advertising-expenses" : "/expenses";
-  const query = useList<Entry>(path),
+  const params = new URLSearchParams({ q: keyword });
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const query = usePagedList<Entry>(path + "?" + params, { page, pageSize }),
     w = useWrite();
-  const list = query.data?.filter(
-    (r) =>
-      (!from || localDay(r.expenseDate) >= from) &&
-      (!to || localDay(r.expenseDate) <= to),
-  );
+  const list = query.data?.items;
   const heads = ads
     ? [
         "Ngày",
@@ -320,7 +439,26 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
   return (
     <>
       <div className="toolbar">
-        <DayRange {...{ from, to, setFrom, setTo }} />
+        <ListSearch
+          label={ads ? "Tìm chi phí quảng cáo" : "Tìm chi phí phát sinh"}
+          placeholder={
+            ads ? "Tìm chiến dịch, quảng cáo…" : "Tìm theo diễn giải, số tiền…"
+          }
+          value={search}
+          onChange={setSearch}
+        />
+        <DayRange
+          from={from}
+          to={to}
+          setFrom={(value) => {
+            setFrom(value);
+            setPage(1);
+          }}
+          setTo={(value) => {
+            setTo(value);
+            setPage(1);
+          }}
+        />
         <Button onClick={() => setEditing("new")}>
           <Plus size={15} />
           Thêm chi phí
@@ -330,7 +468,7 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
         loading={query.isPending || w.isPending}
         error={query.error || w.error}
       />
-      {list && (
+      {!!list?.length && (
         <Table heads={heads}>
           {list.map((r) => (
             <tr key={r.id}>
@@ -372,19 +510,27 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
                   <td>{r.netAfterAds == null ? "—" : money(r.netAfterAds)}</td>
                 </>
               )}
-              <td>
+              <td className="table-actions">
                 {r.sourceType === "RETURN_SHIPPING" ? (
                   <span className="tag">Phí hoàn tự động</span>
                 ) : (
-                  <div className="actions">
-                    <Button variant="outline" onClick={() => setEditing(r)}>
+                  <div className="table-action-group">
+                    <Button variant="secondary" onClick={() => setEditing(r)}>
                       Sửa
                     </Button>
                     <Button
                       variant="danger"
                       disabled={w.isPending}
-                      onClick={() => {
-                        if (window.confirm("Xóa khoản chi này?"))
+                      onClick={async () => {
+                        if (
+                          await confirm({
+                            title: "Xóa khoản chi",
+                            description:
+                              "Khoản chi sẽ được xóa khỏi danh sách và số liệu báo cáo sẽ được cập nhật.",
+                            confirmLabel: "Xóa khoản chi",
+                            danger: true,
+                          })
+                        )
                           w.mutate({
                             path: path + "/" + r.id,
                             method: "DELETE",
@@ -400,7 +546,21 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
           ))}
         </Table>
       )}
-      {list?.length === 0 && <Empty>Chưa có khoản chi</Empty>}
+      {query.data?.total === 0 && (
+        <Empty>
+          {keyword || from || to
+            ? "Không tìm thấy khoản chi"
+            : "Chưa có khoản chi"}
+        </Empty>
+      )}
+      <ListPagination
+        page={page}
+        pageSize={pageSize}
+        total={query.data?.total}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        pending={query.isPending || query.isPlaceholderData}
+      />
       {editing && (
         <EntryForm
           ads={ads}

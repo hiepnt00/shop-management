@@ -192,9 +192,9 @@ test(
       assert.deepEqual((await receipts.get(receipt.id)).lines[0].sku.images, [
         representative,
       ]);
-      const balance = (await inventory.summary({})).find(
-        (row) => row.skuId === secondSkuId,
-      );
+      const inventoryList = await inventory.summary({});
+      assert.ok(Array.isArray(inventoryList));
+      const balance = inventoryList.find((row) => row.skuId === secondSkuId);
       assert.deepEqual(balance?.sku.images, [representative]);
       assert.ok(!Object.hasOwn(balance!.sku.product, "images"));
 

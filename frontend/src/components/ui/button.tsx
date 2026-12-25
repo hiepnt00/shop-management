@@ -15,6 +15,10 @@ const variants = cva(
         danger: "bg-[var(--danger-bg)] text-[color:var(--danger-text)]",
         success:
           "border border-[color:var(--success-border)] bg-[var(--surface)] text-[color:var(--success-text)] hover:bg-[var(--success-bg)]",
+        secondary:
+          "border border-[color:var(--accent-soft-border)] bg-[var(--accent-soft)] text-[color:var(--accent)] hover:bg-[var(--hover)]",
+        warning:
+          "border border-[color:var(--control-border)] bg-[var(--warning-bg)] text-[color:var(--warning-text)] hover:border-current",
       },
     },
     defaultVariants: { variant: "default" },

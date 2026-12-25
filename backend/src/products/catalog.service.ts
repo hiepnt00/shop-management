@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { randomBytes, randomUUID } from "node:crypto";
+import { contains, skuKeyword } from "../common/list-query";
 import { PrismaService } from "../common/prisma.service";
 import {
   type GalleryImage,
@@ -73,25 +74,37 @@ export class CatalogService {
 
   async list(query: unknown) {
     const { q, page, pageSize, includeDeleted } = productQuery.parse(query);
-    const match = { contains: q, mode: "insensitive" as const };
+    const match = contains(q);
     const where: Prisma.ProductWhereInput = {
       ...(includeDeleted === "true" ? {} : { isDeleted: false }),
-      OR: [
-        { code: match },
-        { name: match },
-        { skus: { some: { skuCode: match } } },
-      ],
+      OR: q
+        ? [
+            { code: match },
+            { name: match },
+            { category: match },
+            {
+              skus: {
+                some: {
+                  OR: [{ skuCode: match }, { color: match }, { size: match }],
+                },
+              },
+            },
+          ]
+        : undefined,
     };
-    const [items, total] = await this.db.$transaction([
-      this.db.product.findMany({
-        where,
-        include: relations,
-        orderBy: { code: "asc" },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      this.db.product.count({ where }),
-    ]);
+    const [items, total] = await this.db.$transaction(
+      [
+        this.db.product.findMany({
+          where,
+          include: relations,
+          orderBy: { code: "asc" },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+        this.db.product.count({ where }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
     return { items, total, page, pageSize };
   }
 
@@ -197,25 +210,25 @@ export class CatalogService {
 
   async skus(query: unknown) {
     const { q, page, pageSize } = listQuery.parse(query);
-    const match = { contains: q, mode: "insensitive" as const };
-    const where = {
+    const where: Prisma.SkuWhereInput = {
       product: { isDeleted: false },
-      OR: [
-        { skuCode: match },
-        { product: { name: match } },
-        { product: { code: match } },
-      ],
+      AND: q ? skuKeyword(q) : undefined,
     };
-    const [items, total] = await this.db.$transaction([
-      this.db.sku.findMany({
-        where,
-        include: { product: { select: { id: true, code: true, name: true } } },
-        orderBy: { skuCode: "asc" },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      this.db.sku.count({ where }),
-    ]);
+    const [items, total] = await this.db.$transaction(
+      [
+        this.db.sku.findMany({
+          where,
+          include: {
+            product: { select: { id: true, code: true, name: true } },
+          },
+          orderBy: { skuCode: "asc" },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+        this.db.sku.count({ where }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
     return { items, total, page, pageSize };
   }
 

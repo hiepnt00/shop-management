@@ -1,0 +1,84 @@
+.list-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  min-inline-size: 0;
+  margin-block: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+}
+
+.list-pagination-summary {
+  flex: 1 1 max-content;
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.list-pagination-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  max-inline-size: 100%;
+}
+
+.list-pagination .list-page-size {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.list-pagination .list-page-size select {
+  inline-size: 4rem;
+  min-block-size: 32px;
+  padding: 3px 6px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.list-pagination-buttons {
+  display: flex;
+  gap: 5px;
+}
+
+.list-pagination-buttons button {
+  min-block-size: 32px;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .list-pagination {
+    padding-inline: 9px;
+  }
+
+  .list-pagination-controls {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .list-pagination-button-label {
+    display: none;
+  }
+
+  .list-pagination .list-page-size select,
+  .list-pagination-buttons button {
+    min-block-size: 40px;
+  }
+
+  .list-pagination-buttons button {
+    inline-size: 40px;
+    padding: 0;
+  }
+}

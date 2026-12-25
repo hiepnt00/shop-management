@@ -6,12 +6,14 @@ export function Modal({
   children,
   onClose,
   preventFileDrop = false,
+  toastDialogId,
 }: {
   label: string;
   className: string;
   children: ReactNode;
   onClose: () => void;
   preventFileDrop?: boolean;
+  toastDialogId?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
@@ -37,6 +39,7 @@ export function Modal({
       ref={dialog}
       className={className}
       aria-label={label}
+      data-toast-dialog-id={toastDialogId}
       onDragOver={(event) => {
         if (
           preventFileDrop &&

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { notify, store } from "../store";
+import { skuLabel } from "./sku-label";
 const errorLabels: Record<string, string> = {
   AUTH_INVALID_CREDENTIALS: "Tên đăng nhập hoặc mật khẩu chưa đúng.",
   AUTH_REQUIRED: "Phiên đăng nhập đã hết hạn.",
@@ -7,8 +8,20 @@ const errorLabels: Record<string, string> = {
   RESOURCE_NOT_FOUND: "Không tìm thấy bản ghi.",
   PRODUCT_DELETED: "Sản phẩm đã bị xóa khỏi danh mục.",
   ORDER_TRANSITION_INVALID: "Không thể chuyển đơn sang trạng thái này.",
+  ORDER_RETURN_CORRECTION_CHANGED:
+    "Đơn đã thay đổi. Hãy tải lại đơn trước khi xác nhận điều chỉnh.",
+  DELIVERY_CORRECTION_CONFIRMATION_REQUIRED:
+    "Cần xác nhận hàng đang ở shop trước khi chuyển về Chờ vận chuyển.",
+  ORDER_DELIVERY_CORRECTION_CHANGED:
+    "Đơn đã thay đổi. Hãy tải lại đơn trước khi xác nhận điều chỉnh.",
   RESTORE_WINDOW_EXPIRED: "Đã hết thời hạn khôi phục 24 giờ.",
   RECEIPT_ALREADY_CONFIRMED: "Phiếu nhập đã được xác nhận.",
+  RECEIPT_NOT_CONFIRMED: "Phiếu nhập đang ở trạng thái Chưa nhận.",
+  RECEIPT_CONFIRMATION_CHANGED:
+    "Lần xác nhận phiếu đã thay đổi. Hãy tải lại danh sách.",
+  ORDER_STOCK_INSUFFICIENT: "Đơn hàng chưa đủ hàng để chuyển trạng thái.",
+  RETURN_CORRECTION_CONFIRMATION_REQUIRED:
+    "Cần xác nhận tình trạng hàng trước khi chuyển đơn.",
   CONCURRENT_INVENTORY_UPDATE:
     "Dữ liệu kho đã thay đổi. Tải lại trang trước khi thử lại.",
   IMAGE_LIMIT_EXCEEDED: "Mỗi biến thể có tối đa 5 ảnh.",
@@ -24,6 +37,24 @@ const errorLabels: Record<string, string> = {
   RATE_LIMIT_EXCEEDED: "Bạn đã thử nhiều lần. Vui lòng thử lại sau.",
   CONFLICT: "Thông tin bị trùng hoặc đã được thay đổi.",
 };
+type StockShortage = {
+  productName: string;
+  color?: string;
+  size?: string;
+  missing: number;
+};
+
+function shortageMessage(shortages: StockShortage[]) {
+  const lines = shortages.map(({ productName, color, size, missing }) => {
+    const label = skuLabel({
+      product: { name: productName, code: "" },
+      color,
+      size,
+    });
+    return `• ${label} · Thiếu ${missing.toLocaleString("vi-VN")} SP`;
+  });
+  return [errorLabels.ORDER_STOCK_INSUFFICIENT, ...lines].join("\n");
+}
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -61,8 +92,9 @@ export async function api<T>(
       window.dispatchEvent(new Event("session-expired"));
     throw new ApiError(
       response.status,
-      details?.required !== undefined
-        ? `SKU ${details.skuId} cần ${details.required}, đã phân bổ ${details.allocated}.`
+      payload?.code === "ORDER_STOCK_INSUFFICIENT" &&
+      Array.isArray(details?.shortages)
+        ? shortageMessage(details.shortages)
         : errorLabels[payload?.code] ||
           message ||
           `Lỗi máy chủ (${response.status})`,
@@ -83,6 +115,33 @@ interface Page<T> {
   items: T[];
   total: number;
 }
+type PagedList<T> = Page<T> & { page: number; pageSize: number };
+export const listPageSize = 20;
+
+export function usePagedList<T>(
+  path: string,
+  {
+    page,
+    pageSize = listPageSize,
+    catalog = false,
+  }: { page: number; pageSize?: number; catalog?: boolean },
+) {
+  const separator = path.includes("?") ? "&" : "?";
+  const paging = catalog
+    ? `page=${page}&pageSize=${pageSize}`
+    : `withTotal=true&page=${page}&limit=${pageSize}`;
+  const url = path + separator + paging;
+  return useQuery({
+    queryKey: [url, path],
+    queryFn: () => api<PagedList<T>>(url),
+    retry: false,
+    placeholderData: (previous, previousQuery) =>
+      previous && previousQuery?.queryKey[1] === path
+        ? { ...previous, items: previous.items.slice(0, pageSize) }
+        : undefined,
+  });
+}
+
 export function useList<T>(path: string, catalog = false) {
   return useQuery({
     queryKey: ["list", path],
@@ -107,7 +166,10 @@ export function useList<T>(path: string, catalog = false) {
     retry: false,
   });
 }
-export function useWrite(onDone?: () => void) {
+export function useWrite(
+  onDone?: () => void,
+  options?: { toastDialogId?: string },
+) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -130,7 +192,13 @@ export function useWrite(onDone?: () => void) {
       onDone?.();
     },
     onError: (error: Error) => {
-      store.dispatch(notify({ text: error.message, error: true }));
+      store.dispatch(
+        notify({
+          text: error.message,
+          error: true,
+          dialogId: options?.toastDialogId,
+        }),
+      );
     },
   });
 }

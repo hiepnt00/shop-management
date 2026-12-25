@@ -10,7 +10,7 @@ Replace the shop's Google Sheets workflow with a web app for products/SKUs, purc
 4. Purchase receipts: multi-line, one supplier, one-time receipt confirmation.
 5. Inventory: physical stock, reservations, shortage queue and FIFO lots.
 6. Orders: four-column Kanban, detail modal, edit in every state, cancel/restore.
-7. Shipping/COD: one shipping record per order, manual fields.
+7. Shipping/COD: one shipping record and outbound fee per order, selected payer and automatically calculated COD.
 8. Returns: Returning and Return Completed.
 9. Expenses: general and generated return-shipping expense.
 10. Advertising: manual records, independent from orders/campaigns.
@@ -29,7 +29,7 @@ Replace the shop's Google Sheets workflow with a web app for products/SKUs, purc
 
 ## Success criteria
 - Product variants are independent SKUs.
-- Receipt confirmation creates lots using actual received quantities.
+- Receipt confirmation receives the entered quantity in full. A mistaken confirmation can be undone and the receipt confirmed again.
 - Orders create exactly one shipping record atomically.
 - Allocation follows priority and allows partial fulfillment.
 - Waiting orders may be short; In Transit/Delivered require full allocation.

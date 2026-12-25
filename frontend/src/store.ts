@@ -16,21 +16,25 @@ export const views = [
   "Mẫu tin nhắn",
 ] as const;
 export type View = (typeof views)[number];
+export type Toast = {
+  text: string;
+  error: boolean;
+  dialogId?: string;
+};
 const slice = createSlice({
   name: "ui",
   initialState: {
     view: "Dashboard" as View,
-    toast: null as { text: string; error: boolean } | null,
+    toast: null as Toast | null,
+    toastVersion: 0,
   },
   reducers: {
     navigate(state, action: PayloadAction<View>) {
       state.view = action.payload;
     },
-    notify(
-      state,
-      action: PayloadAction<{ text: string; error: boolean } | null>,
-    ) {
+    notify(state, action: PayloadAction<Toast | null>) {
       state.toast = action.payload;
+      if (action.payload) state.toastVersion++;
     },
   },
 });

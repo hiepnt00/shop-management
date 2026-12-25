@@ -36,13 +36,6 @@ const note = z.string().trim().max(4000);
 export const id = z.string().uuid();
 const money = z.number().int().nonnegative().max(2147483647);
 const quantity = money.positive();
-export const paging = z.object({
-  page: z.coerce.number().int().min(1).max(1000000).default(1),
-  limit: z.coerce.number().int().min(1).max(500).default(100),
-});
-export function slice(query: z.infer<typeof paging>) {
-  return { skip: (query.page - 1) * query.limit, take: query.limit };
-}
 export const dateRange = z.object({ from: day.optional(), to: day.optional() });
 export function range(q: z.infer<typeof dateRange>) {
   if (q.from && q.to && q.from > q.to) {
@@ -62,12 +55,19 @@ export const shipping = z
     trackingCode: note.optional(),
     note: note.optional(),
     shippingFee: money.optional(),
-    customerShippingFee: money.optional(),
-    codAmount: money.optional(),
+    customerShippingFee: z.unknown().optional(),
+    codAmount: z.unknown().optional(),
     actualReturnShippingFee: money.optional(),
     shippingPayer: z.enum(["SHOP", "CUSTOMER"]).optional(),
   })
-  .strict();
+  .strict()
+  .transform(
+    ({
+      customerShippingFee: _legacyCustomerFee,
+      codAmount: _legacyCod,
+      ...fields
+    }) => fields,
+  );
 export const orderItem = z
   .object({ skuId: id, quantity, unitSalePrice: money })
   .strict();
@@ -105,6 +105,10 @@ export const receipt = z
     lines: z.array(receiptLine).min(1).max(200),
   })
   .strict();
+export const receiptUpdate = receipt.partial().extend({
+  expectedStatus: z.enum(["DRAFT", "RECEIVED"]).optional(),
+  expectedReceivedAt: instant.nullable().optional(),
+});
 export const confirmation = z
   .object({
     lines: z
@@ -113,6 +117,9 @@ export const confirmation = z
       .max(200)
       .optional(),
   })
+  .strict();
+export const receiptUnconfirmation = z
+  .object({ expectedReceivedAt: instant.optional() })
   .strict();
 export const statuses = [
   "NEW",
@@ -129,8 +136,11 @@ export const transition = z
     targetColumn: z.enum(["NEW", "SHIPPING", "RETURN", "DELIVERED"]),
     targetStatus: z.enum(statuses),
     expectedStatus: z.enum(statuses).optional(),
+    expectedUpdatedAt: instant.optional(),
     expectedShippedAt: instant.optional(),
     goodsBackAtShop: z.boolean().optional(),
+    confirmDeliveryCorrection: z.boolean().optional(),
+    confirmReturnCorrection: z.boolean().optional(),
     actualReturnShippingFee: money.optional(),
   })
   .strict();

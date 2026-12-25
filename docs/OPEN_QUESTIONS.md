@@ -30,7 +30,7 @@ Choose max upload size, accepted formats and image processing policy as technica
 
 1–2. Workbook đã được đối chiếu. Cột và công thức được ghi trong 10-workbook-mapping.md, các quyết định ngày ghi nhận trong 09-decisions-and-assumptions.md.
 3. SKU kế thừa trạng thái xóa mềm của sản phẩm. Các dòng lịch sử vẫn truy vấn theo ID.
-4–5. Hoàn thành công ngừng tạo nhu cầu hàng. Quy tắc phát lại FIFO được mô tả trong 05-critical-workflows.md. Test PostgreSQL có tình huống sửa phiếu sau giao, trả hàng và chống tạo hai lần phí hoàn.
+4–5. Hoàn thành công ngừng tạo nhu cầu hàng. Điều chỉnh hoàn nhầm quay lại luồng phân bổ với xác nhận của người dùng. Quy tắc FIFO khi sửa hoặc hoàn tác phiếu đã nhận được mô tả trong 05-critical-workflows.md. Test PostgreSQL bao gồm việc giữ nguyên thông tin giao hàng, ưu tiên tồn kho khi sửa hoàn và tính lại khoản phí hoàn.
 6. Danh sách chuyển trạng thái nằm trong OrderPriority/transition logic ở backend/src/domain/allocation.ts và được kiểm thử ở backend/test/domain.test.ts.
 7. Ngày kinh doanh theo UTC+7, biên cuối 24 giờ được phép khôi phục.
 8. Mặc định tối đa 8 MiB mỗi ảnh, JPEG/PNG/WebP một khung hình, tối đa 20 triệu pixel. API kiểm tra nội dung giải mã và lưu ảnh bằng khóa duy nhất.
