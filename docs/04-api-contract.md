@@ -102,7 +102,8 @@ tracking code. `from` and `to` are inclusive dates in `Asia/Ho_Chi_Minh`.
 On `/orders` these limits apply to Delivered rows by `deliveredAt` only.
 `returnFrom` and `returnTo` independently apply to Returning rows by `updatedAt`
 and Return Completed rows by `returnCompletedAt`. `/cancelled-orders` uses
-`from` and `to` on `cancelledAt`. The Kanban sends explicit delivery defaults
+`from` and `to` on `cancelledAt` when supplied. The Cancelled Orders screen
+loads all cancellation dates. The Kanban sends explicit delivery defaults
 and uses the complete New priority IDs when a keyword hides orders.
 
 Order lines include `unitPurchasePrice`, the rounded quantity-weighted cost

@@ -16,6 +16,11 @@ image slots wrap to fit the available width.
 Variant image changes are submitted with the product form. Product deletion
 has its own action.
 
+Entry forms validate with Zod before sending a request. Invalid fields show
+Vietnamese messages alongside their inputs and the first invalid field receives
+focus. Required fields follow the underlying transaction. Optional text and
+dates can be left empty, and a numeric zero is distinct from an empty input.
+
 ## Sidebar
 - Dashboard
 - Đơn hàng
@@ -42,6 +47,9 @@ Retain:
 - Đơn hàng theo trạng thái
 
 Add total-expense, revenue-over-time and profit-over-time charts. All have date range filter, default all time. No dedicated inventory chart.
+The time axis reflects the time between data points, and shaded chart areas
+start at the zero line. The order-status chart counts current states for orders
+placed in the selected dates.
 
 ## Kanban
 Four columns:
@@ -57,9 +65,10 @@ the dragged card's height at its actual destination. Cards below the placeholder
 move down. Returning an order to New shows the placeholder at the bottom even
 when hovering over the column heading.
 
-The page title shares a row with Tạo đơn hàng. Above the board, keyword search
-shares a toolbar with the delivery date and return date filters. The controls
-wrap on narrow screens. The delivery range starts at the latest 14 calendar
+The page title shares a row with Tạo đơn hàng. The keyword search spans the
+first two columns above the cards. Each date filter sits directly above its
+column, aligned with its edges. On narrow screens the filters scroll with the
+columns. The delivery range starts at the latest 14 calendar
 days. The return range starts with all dates and filters by completion date or
 the latest update for an active return. New and Shipping use all dates.
 Searching does not change the full New queue.
@@ -73,8 +82,8 @@ Either return status can move to its valid destination with one action.
 Do not show order status history timeline.
 
 ## Cancelled orders
-The separate table has a cancellation date filter above it, defaulting to the
-latest 14 calendar days, plus keyword search. Within 24 hours the Restore
+The separate table searches by keyword across all cancellation dates and shows
+the cancellation time for each row. Within 24 hours the Restore
 button is enabled. After expiry it is disabled and explains that a new order
 is required.
 
@@ -104,6 +113,9 @@ receipt's stock is removed and FIFO is recalculated.
 Per SKU show physical, reserved, available, shortage, incoming ordered quantity, FIFO lots and allocation/shortage detail. This is an operational screen, not a Dashboard inventory chart.
 
 ## Shipping/COD
+Opening a row in Vận chuyển COD opens its own edit-ready modal. It shows the
+recipient, order status, payment method and product lines with thumbnails. The
+operator can save the shipping fields directly from this modal.
 The user enters carrier, tracking, one outbound fee and its payer. The COD
 output updates as the fee or payer changes and is displayed as text. It adds the
 customer-paid fee to the merchandise amount still due.
@@ -124,7 +136,8 @@ distinguish editing, confirming and deleting.
 Products, purchases, inventory, shipping, cancelled orders and cost lists use
 server-side keyword search and responsive paging. Each list starts at 20 rows
 per page and offers 10, 20, 50 or 100. A new keyword or page size returns to
-page one. FIFO lots and allocations in inventory detail page separately.
+page one. Paging controls share a row where space permits and wrap on phones.
+FIFO lots and allocations in inventory detail page separately.
 
 ## Nhận diện sản phẩm và đơn hàng
 
@@ -132,4 +145,5 @@ page one. FIFO lots and allocations in inventory detail page separately.
 - Bộ chọn sản phẩm ở đơn hàng và phiếu nhập hiển thị “Tên sản phẩm - Màu sắc - Kích thước”. Với thuộc tính bỏ trống, hiển thị “Không phân màu” hoặc “Không phân cỡ”. Giá trị lựa chọn vẫn là ID của SKU tương ứng.
 - Thẻ đơn, chi tiết đơn, danh sách vận chuyển, đơn hủy và phân bổ kho nhận diện đơn bằng thông tin người nhận. ID và mã đơn vẫn dùng cho liên kết dữ liệu và tìm kiếm nội bộ.
 - Nhãn trạng thái nằm ở góc trên bên phải thẻ. Viền màu giúp phân biệt nhanh, còn chữ trên nhãn cho biết chính xác trạng thái và giữ chức năng chuyển trạng thái hiện có.
+- Nút sao chép trên thẻ và ở đầu modal chi tiết ghi đúng định dạng `tên người nhận, số điện thoại, địa chỉ` vào bộ nhớ sao chép khi bấm.
 - Dòng sản phẩm trong chi tiết đơn dùng ảnh đại diện hiện tại của sản phẩm. Có thể phóng to bằng chuột, bàn phím hoặc thao tác chạm. Với sản phẩm chưa có ảnh, hiển thị ký hiệu thay thế.

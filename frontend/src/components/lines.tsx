@@ -1,17 +1,19 @@
+import { useId } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useList } from "../lib/api";
+import type { FormErrors } from "../lib/form-validation";
 import { skuLabel } from "../lib/sku-label";
 import type { Sku } from "../types";
 import { Button } from "./ui/button";
-import { Field, Load } from "./common";
+import { Field, FieldError, Load } from "./common";
 export type LineInput = {
   skuId: string;
   sku?: Sku;
-  quantity?: number;
-  unitSalePrice?: number;
-  orderedQuantity?: number;
-  receivedQuantity?: number;
-  unitCost?: number;
+  quantity?: number | string;
+  unitSalePrice?: number | string;
+  orderedQuantity?: number | string;
+  receivedQuantity?: number | string;
+  unitCost?: number | string;
 };
 export const blankLine = (receipt: boolean, received = false): LineInput =>
   receipt
@@ -27,12 +29,17 @@ export function LineEditor({
   setRows,
   receipt = false,
   received = false,
+  errors = {},
+  errorPath = "items",
 }: {
   rows: LineInput[];
   setRows: (rows: LineInput[]) => void;
   receipt?: boolean;
   received?: boolean;
+  errors?: FormErrors;
+  errorPath?: string;
 }) {
+  const id = useId();
   const skus = useList<Sku>("/skus", true);
   const update = (i: number, values: Partial<LineInput>) =>
     setRows(rows.map((r, n) => (n === i ? { ...r, ...values } : r)));
@@ -40,12 +47,20 @@ export function LineEditor({
     <section>
       <h3>Sản phẩm</h3>
       <Load loading={skus.isPending} error={skus.error} />
+      {errors[errorPath] && <FieldError message={errors[errorPath]} />}
       {rows.map((r, i) => (
         <div className="line" key={i}>
           <label>
-            Sản phẩm - màu sắc - kích thước
+            <span id={`${id}-${i}-label`}>Sản phẩm - màu sắc - kích thước</span>
             <select
-              required
+              aria-labelledby={`${id}-${i}-label`}
+              aria-required="true"
+              aria-invalid={!!errors[`${errorPath}.${i}.skuId`] || undefined}
+              aria-describedby={
+                errors[`${errorPath}.${i}.skuId`]
+                  ? `${id}-${i}-error`
+                  : undefined
+              }
               value={r.skuId}
               onChange={(e) =>
                 update(i, {
@@ -71,6 +86,12 @@ export function LineEditor({
                 </option>
               ))}
             </select>
+            {errors[`${errorPath}.${i}.skuId`] && (
+              <FieldError
+                id={`${id}-${i}-error`}
+                message={errors[`${errorPath}.${i}.skuId`]}
+              />
+            )}
           </label>
           <div className="fields">
             {receipt ? (
@@ -80,6 +101,11 @@ export function LineEditor({
                   type="number"
                   min={received ? 0 : 1}
                   required
+                  error={
+                    errors[
+                      `${errorPath}.${i}.${received ? "receivedQuantity" : "orderedQuantity"}`
+                    ]
+                  }
                   value={
                     (received ? r.receivedQuantity : r.orderedQuantity) ?? ""
                   }
@@ -89,10 +115,15 @@ export function LineEditor({
                       i,
                       received
                         ? {
-                            orderedQuantity: quantity || r.orderedQuantity || 1,
-                            receivedQuantity: quantity,
+                            orderedQuantity:
+                              Number.isInteger(quantity) &&
+                              quantity > 0 &&
+                              quantity <= 2_147_483_647
+                                ? v
+                                : (r.orderedQuantity ?? 1),
+                            receivedQuantity: v,
                           }
-                        : { orderedQuantity: quantity },
+                        : { orderedQuantity: v },
                     );
                   }}
                 />
@@ -101,8 +132,9 @@ export function LineEditor({
                   type="number"
                   min={0}
                   required
+                  error={errors[`${errorPath}.${i}.unitCost`]}
                   value={r.unitCost ?? ""}
-                  change={(v) => update(i, { unitCost: Number(v) })}
+                  change={(v) => update(i, { unitCost: v })}
                 />
               </>
             ) : (
@@ -112,16 +144,18 @@ export function LineEditor({
                   type="number"
                   min={1}
                   required
+                  error={errors[`${errorPath}.${i}.quantity`]}
                   value={r.quantity ?? ""}
-                  change={(v) => update(i, { quantity: Number(v) })}
+                  change={(v) => update(i, { quantity: v })}
                 />
                 <Field
                   label="Giá bán (₫)"
                   type="number"
                   min={0}
                   required
+                  error={errors[`${errorPath}.${i}.unitSalePrice`]}
                   value={r.unitSalePrice ?? ""}
-                  change={(v) => update(i, { unitSalePrice: Number(v) })}
+                  change={(v) => update(i, { unitSalePrice: v })}
                 />
               </>
             )}

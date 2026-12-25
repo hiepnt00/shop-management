@@ -1,6 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import { z } from "zod";
 import { ApiError, api, usePagedList, useRead, useWrite } from "../lib/api";
+import {
+  optionalText,
+  optionalWholeNumber,
+  requiredText,
+  useFormValidation,
+} from "../lib/form-validation";
 import { Empty, Field, Load, Panel, Save, Table } from "../components/common";
 import {
   ListPagination,
@@ -17,9 +24,47 @@ import { skuVariantLabel } from "../lib/sku-label";
 import { Button } from "../components/ui/button";
 import type { Product, Sku, SkuImage } from "../types";
 
-type Variant = Pick<Sku, "color" | "size" | "defaultSalePrice"> & {
+const variantFields = z.object({
+  color: optionalText("Màu", 120),
+  size: optionalText("Kích cỡ", 120),
+  defaultSalePrice: optionalWholeNumber("Giá bán"),
+});
+const httpUrl = z
+  .string()
+  .url()
+  .regex(/^https?:\/\//i);
+const productFields = z.object({
+  name: requiredText("Tên sản phẩm", 200),
+  category: optionalText("Danh mục", 200),
+  productUrl: optionalText("Liên kết sản phẩm", 2048)
+    .refine((value) => !value || httpUrl.safeParse(value).success, {
+      message: "Nhập liên kết bắt đầu bằng http:// hoặc https://.",
+    })
+    .transform((value) => value || null),
+  skus: z
+    .array(variantFields)
+    .min(1, "Thêm ít nhất một biến thể.")
+    .max(500, "Chỉ được thêm tối đa 500 biến thể.")
+    .superRefine((variants, context) => {
+      const combinations = new Set<string>();
+      variants.forEach(({ color, size }, index) => {
+        const key = JSON.stringify([color, size]);
+        if (combinations.has(key)) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, "color"],
+            message: "Màu và kích cỡ đã trùng với một biến thể khác.",
+          });
+        }
+        combinations.add(key);
+      });
+    }),
+});
+
+type Variant = Pick<Sku, "color" | "size"> & {
   key: string;
   id?: string;
+  defaultSalePrice?: number | string;
   images: GalleryImage[];
   originalImages?: SkuImage[];
   galleryChanged?: boolean;
@@ -28,15 +73,23 @@ const variant = (key: string): Variant => ({
   key,
   color: "",
   size: "",
-  defaultSalePrice: 0,
+  defaultSalePrice: "",
   images: [],
 });
 
 type StagedFiles = WeakMap<File, { token: string; expiresAt: number }>;
 
-async function prepareVariant(variant: Variant, staged: StagedFiles) {
-  const { id, color, size, defaultSalePrice, images, originalImages } = variant;
-  const fields = { id, color, size, defaultSalePrice };
+async function prepareVariant(
+  variant: Variant,
+  values: z.output<typeof variantFields>,
+  staged: StagedFiles,
+) {
+  const { id, images, originalImages } = variant;
+  const fields = {
+    id,
+    ...values,
+    defaultSalePrice: values.defaultSalePrice ?? (id ? 0 : undefined),
+  };
   if (!variant.galleryChanged) return fields;
   const gallery = [];
   for (const image of images) {
@@ -64,6 +117,7 @@ async function prepareVariant(variant: Variant, staged: StagedFiles) {
 function Form({ product, close }: { product?: Product; close: () => void }) {
   const confirm = useConfirm();
   const formId = useId();
+  const { errors, validate } = useFormValidation();
   const nextKey = useRef(0);
   const staged = useRef<StagedFiles>(new WeakMap());
   const [name, setName] = useState(product?.name || ""),
@@ -102,17 +156,32 @@ function Form({ product, close }: { product?: Product; close: () => void }) {
     >
       <form
         id={formId}
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
+          const values = validate(
+            productFields,
+            { name, category, productUrl: url, skus: variants },
+            e.currentTarget,
+          );
+          if (!values) return;
+          const { skus: validVariants, ...fields } = values;
           w.mutate(
             {
               path: product ? "/products/" + product.id : "/products",
               method: product ? "PATCH" : "POST",
               prepareBody: async () => {
                 const skus = [];
-                for (const entry of variants)
-                  skus.push(await prepareVariant(entry, staged.current));
-                return { name, category, productUrl: url || null, skus };
+                for (const [index, entry] of variants.entries()) {
+                  skus.push(
+                    await prepareVariant(
+                      entry,
+                      validVariants[index],
+                      staged.current,
+                    ),
+                  );
+                }
+                return { ...fields, skus };
               },
             },
             {
@@ -128,40 +197,60 @@ function Form({ product, close }: { product?: Product; close: () => void }) {
         }}
       >
         <fieldset className="catalog-fields" disabled={busy}>
-          <Field label="Tên sản phẩm" required value={name} change={setName} />
-          <Field label="Danh mục" value={category} change={setCategory} />
+          <Field
+            label="Tên sản phẩm"
+            required
+            value={name}
+            change={setName}
+            error={errors.name}
+          />
+          <Field
+            label="Danh mục"
+            value={category}
+            change={setCategory}
+            error={errors.category}
+          />
           <Field
             label="Liên kết sản phẩm"
             type="url"
             value={url}
             change={setUrl}
+            error={errors.productUrl}
           />
           <h3>Biến thể</h3>
           <p className="muted">
             Ảnh đầu tiên của mỗi biến thể là ảnh đại diện. Ảnh được lưu cùng sản
             phẩm.
           </p>
-          {variants.map((v) => (
+          {errors.skus && (
+            <p className="field-error" role="alert">
+              {errors.skus}
+            </p>
+          )}
+          {variants.map((v, index) => (
             <div className="line variant-editor" key={v.key}>
               <div className="fields">
                 <Field
                   label="Màu"
                   value={v.color || ""}
                   change={(color) => update(v.key, { color })}
+                  error={errors[`skus.${index}.color`]}
                 />
                 <Field
                   label="Kích cỡ"
                   value={v.size || ""}
                   change={(size) => update(v.key, { size })}
+                  error={errors[`skus.${index}.size`]}
                 />
                 <Field
                   label="Giá bán (₫)"
                   type="number"
                   min={0}
-                  value={v.defaultSalePrice ?? 0}
-                  change={(val) =>
-                    update(v.key, { defaultSalePrice: Number(val) })
+                  value={v.defaultSalePrice ?? ""}
+                  change={(defaultSalePrice) =>
+                    update(v.key, { defaultSalePrice })
                   }
+                  error={errors[`skus.${index}.defaultSalePrice`]}
                 />
               </div>
               <VariantGallery

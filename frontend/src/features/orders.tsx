@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
+import { z } from "zod";
 import {
   ArrowDown,
   ArrowRight,
@@ -6,6 +7,7 @@ import {
   Banknote,
   CalendarDays,
   Clock3,
+  Copy,
   GripVertical,
   MapPin,
   NotebookPen,
@@ -43,9 +45,17 @@ import {
   ListSearch,
   useListControls,
 } from "../components/ListControls";
-import type { Order, Shipping, Status } from "../types";
+import type { Order, Status } from "../types";
 import { skuLabel } from "../lib/sku-label";
+import {
+  optionalCalendarDate,
+  optionalText,
+  requiredText,
+  useFormValidation,
+  wholeNumber,
+} from "../lib/form-validation";
 import { ProductThumbnail } from "../components/ProductThumbnail";
+import { notify, store } from "../store";
 import { useOrderDrag } from "./useOrderDrag";
 import "./order-status.css";
 
@@ -66,6 +76,94 @@ const orderTime = new Intl.DateTimeFormat("vi-VN", {
 });
 const shippingPayerLabels = { SHOP: "Cửa hàng", CUSTOMER: "Khách hàng" };
 const maxShippingFee = 2_147_483_647;
+const maxOrderLines = 200;
+
+const orderSchema = z
+  .object({
+    customerName: requiredText("Người nhận", 1000),
+    salesChannel: optionalText("Kênh bán hàng", 4000),
+    phone: requiredText("Điện thoại", 1000),
+    shippingAddress: requiredText("Địa chỉ giao hàng", 1000),
+    note: optionalText("Ghi chú", 4000),
+    paymentMethod: z.enum(["COD", "PREPAID"]),
+    orderDate: optionalCalendarDate("Ngày đặt"),
+    items: z
+      .array(
+        z.object({
+          skuId: z.string().uuid("Chọn sản phẩm."),
+          quantity: wholeNumber("Số lượng", { min: 1 }),
+          unitSalePrice: wholeNumber("Giá bán"),
+        }),
+      )
+      .min(1, "Thêm ít nhất một sản phẩm.")
+      .max(maxOrderLines, `Mỗi đơn có tối đa ${maxOrderLines} dòng sản phẩm.`),
+  })
+  .refine(
+    ({ items }) => {
+      if (
+        items.some(
+          ({ quantity, unitSalePrice }) =>
+            !Number.isInteger(quantity) || !Number.isInteger(unitSalePrice),
+        )
+      )
+        return true;
+      return Number.isSafeInteger(
+        items.reduce(
+          (total, item) => total + item.quantity * item.unitSalePrice,
+          0,
+        ),
+      );
+    },
+    { path: ["items"], message: "Tổng tiền của đơn vượt mức hệ thống hỗ trợ." },
+  );
+
+const outboundFee = wholeNumber("Phí vận chuyển", { blank: 0 });
+const shippingSchema = z.object({
+  carrierName: optionalText("Đơn vị vận chuyển", 4000),
+  trackingCode: optionalText("Mã vận đơn", 4000),
+  shippingFee: outboundFee,
+  shippingPayer: z.enum(["SHOP", "CUSTOMER"]),
+  actualReturnShippingFee: wholeNumber("Phí hoàn thực tế", {
+    blank: 0,
+  }).optional(),
+  note: optionalText("Ghi chú", 4000),
+});
+
+const returnFeeSchema = z.object({
+  fee: wholeNumber("Phí vận chuyển hoàn thực tế"),
+});
+
+function CopyRecipient({ order }: { order: Order }) {
+  const label = "Sao chép thông tin người nhận";
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        `${order.customerName}, ${order.phone}, ${order.shippingAddress}`,
+      );
+      store.dispatch(
+        notify({ text: "Đã sao chép thông tin người nhận.", error: false }),
+      );
+    } catch {
+      store.dispatch(
+        notify({
+          text: "Không thể sao chép. Hãy kiểm tra quyền truy cập bộ nhớ tạm của trình duyệt.",
+          error: true,
+        }),
+      );
+    }
+  };
+  return (
+    <Button
+      variant="ghost"
+      className="order-copy-button"
+      title={label}
+      aria-label={label}
+      onClick={copy}
+    >
+      <Copy size={15} aria-hidden="true" />
+    </Button>
+  );
+}
 
 function transitionOrder(
   write: ReturnType<typeof useWrite>,
@@ -147,6 +245,7 @@ function OrderForm({ order, close }: { order?: Order; close: () => void }) {
   const [day, setDay] = useState(localDay(order?.orderDate)),
     [rows, setRows] = useState<LineInput[]>(order?.items || [blankLine(false)]);
   const write = useWrite(close);
+  const { errors, validate } = useFormValidation();
   return (
     <Panel
       title={order ? "Sửa đơn · " + order.customerName : "Tạo đơn hàng"}
@@ -155,12 +254,12 @@ function OrderForm({ order, close }: { order?: Order; close: () => void }) {
     >
       <form
         id={formId}
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          write.mutate({
-            path: order ? "/orders/" + order.id : "/orders",
-            method: order ? "PATCH" : "POST",
-            body: {
+          const body = validate(
+            orderSchema,
+            {
               customerName: name,
               salesChannel: channel,
               phone,
@@ -168,28 +267,39 @@ function OrderForm({ order, close }: { order?: Order; close: () => void }) {
               note,
               paymentMethod: method,
               orderDate: day,
-              items: rows.map(({ skuId, quantity, unitSalePrice }) => ({
-                skuId,
-                quantity,
-                unitSalePrice,
-              })),
+              items: rows,
             },
+            e.currentTarget,
+          );
+          if (!body) return;
+          write.mutate({
+            path: order ? "/orders/" + order.id : "/orders",
+            method: order ? "PATCH" : "POST",
+            body,
           });
         }}
       >
-        <Field label="Người nhận" value={name} change={setName} required />
+        <Field
+          label="Người nhận"
+          value={name}
+          change={setName}
+          required
+          error={errors.customerName}
+        />
         <Field
           type="tel"
           label="Điện thoại"
           value={phone}
           change={setPhone}
           required
+          error={errors.phone}
         />
         <Field
           label="Địa chỉ giao hàng"
           value={address}
           change={setAddress}
           required
+          error={errors.shippingAddress}
         />
         <div className="fields">
           <Field
@@ -197,7 +307,7 @@ function OrderForm({ order, close }: { order?: Order; close: () => void }) {
             label="Ngày đặt"
             value={day}
             change={setDay}
-            required
+            error={errors.orderDate}
           />
           <label>
             Thanh toán
@@ -212,109 +322,252 @@ function OrderForm({ order, close }: { order?: Order; close: () => void }) {
             </select>
           </label>
         </div>
-        <Field label="Kênh bán hàng" value={channel} change={setChannel} />
-        <Field label="Ghi chú" value={note} change={setNote} />
-        <LineEditor rows={rows} setRows={setRows} />
+        <Field
+          label="Kênh bán hàng"
+          value={channel}
+          change={setChannel}
+          error={errors.salesChannel}
+        />
+        <Field
+          label="Ghi chú"
+          value={note}
+          change={setNote}
+          error={errors.note}
+        />
+        <LineEditor
+          rows={rows}
+          setRows={setRows}
+          errors={errors}
+          errorPath="items"
+        />
         <Load loading={false} error={write.error} />
       </form>
     </Panel>
   );
 }
-function ShippingForm({ order, close }: { order: Order; close: () => void }) {
+function ShippingForm({
+  order,
+  close,
+  showOrder = false,
+}: {
+  order: Order;
+  close: () => void;
+  showOrder?: boolean;
+}) {
   const formId = useId();
   const codLabelId = useId();
-  const [s, set] = useState(order.shipping);
-  const [feeInput, setFeeInput] = useState(String(s.shippingFee ?? 0));
-  const shippingFee = Number(feeInput);
-  const shippingPayer = s.shippingPayer ?? "SHOP";
-  const cod =
-    Number.isInteger(shippingFee) &&
-    shippingFee >= 0 &&
-    shippingFee <= maxShippingFee
-      ? money(previewCod(order, shippingFee, shippingPayer))
-      : "—";
-  const w = useWrite(close);
+  const [original] = useState(() => ({
+    carrierName: order.shipping.carrierName?.trim() ?? "",
+    trackingCode: order.shipping.trackingCode?.trim() ?? "",
+    shippingFee: order.shipping.shippingFee ?? 0,
+    shippingPayer: order.shipping.shippingPayer ?? "SHOP",
+    actualReturnShippingFee:
+      order.status === "RETURN_COMPLETED"
+        ? (order.shipping.actualReturnShippingFee ?? 0)
+        : undefined,
+    note: order.shipping.note?.trim() ?? "",
+  }));
+  const [draft, setDraft] = useState(() => ({
+    ...original,
+    shippingFee: String(original.shippingFee),
+    actualReturnShippingFee: original.actualReturnShippingFee?.toString(),
+  }));
+  const parsedFee = outboundFee.safeParse(draft.shippingFee);
+  const cod = parsedFee.success
+    ? money(previewCod(order, parsedFee.data, draft.shippingPayer))
+    : "—";
+  const w = useWrite(close, { toastDialogId: order.id });
+  const { errors, validate } = useFormValidation();
   return (
     <Panel
-      title={"Vận chuyển · " + order.customerName}
+      title={
+        (showOrder ? "Vận chuyển COD · " : "Vận chuyển · ") + order.customerName
+      }
       onClose={close}
       footer={<Save form={formId} busy={w.isPending} />}
+      wide={showOrder}
+      toastDialogId={order.id}
     >
-      <form
-        id={formId}
-        onSubmit={(e) => {
-          e.preventDefault();
-          w.mutate({
-            path: "/orders/" + order.id + "/shipping",
-            method: "PATCH",
-            body: {
-              carrierName: s.carrierName ?? undefined,
-              trackingCode: s.trackingCode ?? undefined,
-              shippingFee,
-              shippingPayer,
-              actualReturnShippingFee:
-                order.status === "RETURN_COMPLETED"
-                  ? (s.actualReturnShippingFee ?? undefined)
-                  : undefined,
-              note: s.note ?? undefined,
-            },
-          });
-        }}
-      >
-        <Field
-          label="Đơn vị vận chuyển"
-          value={s.carrierName || ""}
-          change={(v) => set({ ...s, carrierName: v })}
-        />
-        <Field
-          label="Mã vận đơn"
-          value={s.trackingCode || ""}
-          change={(v) => set({ ...s, trackingCode: v })}
-        />
-        <Field
-          type="number"
-          label="Phí vận chuyển (₫)"
-          min={0}
-          max={maxShippingFee}
-          value={feeInput}
-          change={setFeeInput}
-        />
-        <label>
-          Bên trả phí
-          <select
-            value={shippingPayer}
-            onChange={(e) =>
-              set({
-                ...s,
-                shippingPayer: e.target.value as Shipping["shippingPayer"],
-              })
-            }
-          >
-            <option value="SHOP">{shippingPayerLabels.SHOP}</option>
-            <option value="CUSTOMER">{shippingPayerLabels.CUSTOMER}</option>
-          </select>
-        </label>
-        <div className="order-cod-field">
-          <span id={codLabelId}>Tiền thu hộ COD (tự tính)</span>
-          <output aria-labelledby={codLabelId}>{cod}</output>
-        </div>
-        {order.status === "RETURN_COMPLETED" && (
+      <div className={showOrder ? "cod-detail-layout" : undefined}>
+        <form
+          id={formId}
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            const values = validate(shippingSchema, draft, e.currentTarget);
+            if (!values) return;
+            const changed = Object.entries(values).filter(
+              ([key, value]) =>
+                value !== original[key as keyof typeof original],
+            );
+            if (!changed.length) return close();
+            w.mutate({
+              path: "/orders/" + order.id + "/shipping",
+              method: "PATCH",
+              body: Object.fromEntries(changed),
+            });
+          }}
+        >
           <Field
-            type="number"
-            label="Phí hoàn thực tế (₫)"
-            min={0}
-            max={maxShippingFee}
-            value={s.actualReturnShippingFee ?? ""}
-            change={(v) => set({ ...s, actualReturnShippingFee: Number(v) })}
+            label="Đơn vị vận chuyển"
+            value={draft.carrierName}
+            change={(v) => setDraft({ ...draft, carrierName: v })}
+            error={errors.carrierName}
           />
-        )}
-        <Field
-          label="Ghi chú"
-          value={s.note || ""}
-          change={(v) => set({ ...s, note: v })}
-        />
-        <Load loading={false} error={w.error} />
-      </form>
+          <Field
+            label="Mã vận đơn"
+            value={draft.trackingCode}
+            change={(v) => setDraft({ ...draft, trackingCode: v })}
+            error={errors.trackingCode}
+          />
+          <div className="fields">
+            <Field
+              type="number"
+              label="Phí vận chuyển (₫)"
+              min={0}
+              max={maxShippingFee}
+              value={draft.shippingFee}
+              change={(v) => setDraft({ ...draft, shippingFee: v })}
+              error={errors.shippingFee}
+            />
+            <label>
+              Bên trả phí
+              <select
+                value={draft.shippingPayer}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    shippingPayer: e.target.value as typeof draft.shippingPayer,
+                  })
+                }
+              >
+                <option value="SHOP">{shippingPayerLabels.SHOP}</option>
+                <option value="CUSTOMER">{shippingPayerLabels.CUSTOMER}</option>
+              </select>
+            </label>
+          </div>
+          <div className="order-cod-field">
+            <span id={codLabelId}>Tiền thu hộ COD (tự tính)</span>
+            <output aria-labelledby={codLabelId}>{cod}</output>
+          </div>
+          {order.status === "RETURN_COMPLETED" && (
+            <Field
+              type="number"
+              label="Phí hoàn thực tế (₫)"
+              min={0}
+              max={maxShippingFee}
+              value={draft.actualReturnShippingFee ?? ""}
+              change={(v) => setDraft({ ...draft, actualReturnShippingFee: v })}
+              error={errors.actualReturnShippingFee}
+            />
+          )}
+          <Field
+            label="Ghi chú"
+            value={draft.note}
+            change={(v) => setDraft({ ...draft, note: v })}
+            error={errors.note}
+          />
+          <Load loading={false} error={w.error} />
+        </form>
+        {showOrder && <ShippingOrderSummary order={order} />}
+      </div>
+    </Panel>
+  );
+}
+
+function OrderContact({
+  order,
+  showPayment = false,
+}: {
+  order: Order;
+  showPayment?: boolean;
+}) {
+  return (
+    <dl className="order-contact">
+      <dt>
+        <CalendarDays size={15} aria-hidden="true" /> Ngày đặt
+      </dt>
+      <dd>
+        <time dateTime={order.orderDate}>
+          {orderDay.format(new Date(order.orderDate))}
+        </time>
+      </dd>
+      <dt>
+        <Phone size={15} aria-hidden="true" /> Điện thoại
+      </dt>
+      <dd>{order.phone}</dd>
+      <dt>
+        <MapPin size={15} aria-hidden="true" /> Địa chỉ giao hàng
+      </dt>
+      <dd>{order.shippingAddress}</dd>
+      {showPayment && (
+        <>
+          <dt>
+            <Banknote size={15} aria-hidden="true" /> Thanh toán
+          </dt>
+          <dd>{order.paymentMethod === "COD" ? "Thu hộ COD" : "Trả trước"}</dd>
+        </>
+      )}
+      {order.note && (
+        <>
+          <dt>
+            <NotebookPen size={15} aria-hidden="true" />{" "}
+            {showPayment ? "Ghi chú đơn hàng" : "Ghi chú"}
+          </dt>
+          <dd>{order.note}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+function OrderProduct({ item }: { item: Order["items"][number] }) {
+  const label = skuLabel(item.sku);
+  return (
+    <div className="order-product">
+      <ProductThumbnail src={item.sku?.images?.[0]?.publicUrl} label={label} />
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function ShippingOrderSummary({ order }: { order: Order }) {
+  return (
+    <section className="cod-order-summary">
+      <div className="cod-summary-heading">
+        <h3>Thông tin đơn hàng</h3>
+        <span className="tag">{labels[order.status]}</span>
+      </div>
+      <OrderContact order={order} showPayment />
+      <ul className="cod-order-items" aria-label="Sản phẩm trong đơn">
+        {order.items.map((item, index) => (
+          <li key={item.id ?? index}>
+            <OrderProduct item={item} />
+            <span>
+              {item.quantity} × {money(item.unitSalePrice)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ShippingDetail({ id, close }: { id: string; close: () => void }) {
+  const order = useRead<Order>("/orders/" + id, true);
+  const [snapshot, setSnapshot] = useState<Order>();
+  useEffect(() => {
+    if (order.isFetchedAfterMount && order.isSuccess)
+      setSnapshot((current) => current ?? order.data);
+  }, [order.data, order.isFetchedAfterMount, order.isSuccess]);
+  if (snapshot)
+    return <ShippingForm order={snapshot} close={close} showOrder />;
+  return (
+    <Panel title="Vận chuyển COD" onClose={close} wide>
+      <Load
+        loading={!order.isFetchedAfterMount || order.isPending}
+        error={order.error}
+      />
     </Panel>
   );
 }
@@ -366,13 +619,14 @@ function Detail({
     [fee, setFee] = useState("");
   const w = useWrite(() => setMode("view"), { toastDialogId: id }),
     cancel = useWrite(close, { toastDialogId: id });
+  const { errors, validate } = useFormValidation();
   const o = query.data;
   if (o && mode === "edit")
     return <OrderForm order={o} close={() => setMode("view")} />;
   if (o && mode === "ship")
     return <ShippingForm order={o} close={() => setMode("view")} />;
-  const transition = (status: Status) => {
-    if (o) transitionOrder(w, o, status, Number(fee));
+  const transition = (status: Status, returnFee?: number) => {
+    if (o) transitionOrder(w, o, status, returnFee);
   };
   return (
     <Panel
@@ -380,6 +634,7 @@ function Detail({
       onClose={close}
       wide
       toastDialogId={id}
+      headerAction={o ? <CopyRecipient order={o} /> : undefined}
     >
       <Load loading={query.isPending} error={query.error} />
       {o && (
@@ -388,32 +643,7 @@ function Detail({
             <span className="tag">{labels[o.status]}</span>
             <Ready order={o} />
           </div>
-          <dl className="order-contact">
-            <dt>
-              <CalendarDays size={15} aria-hidden="true" /> Ngày đặt
-            </dt>
-            <dd>
-              <time dateTime={o.orderDate}>
-                {orderDay.format(new Date(o.orderDate))}
-              </time>
-            </dd>
-            <dt>
-              <Phone size={15} aria-hidden="true" /> Điện thoại
-            </dt>
-            <dd>{o.phone}</dd>
-            <dt>
-              <MapPin size={15} aria-hidden="true" /> Địa chỉ giao hàng
-            </dt>
-            <dd>{o.shippingAddress}</dd>
-            {o.note && (
-              <>
-                <dt>
-                  <NotebookPen size={15} aria-hidden="true" /> Ghi chú
-                </dt>
-                <dd>{o.note}</dd>
-              </>
-            )}
-          </dl>
+          <OrderContact order={o} />
           <OrderTimestamps order={o} />
           <h3>Chi tiết đơn</h3>
           <Table
@@ -429,13 +659,7 @@ function Detail({
             {o.items.map((i, n) => (
               <tr key={i.id || n}>
                 <td>
-                  <div className="order-product">
-                    <ProductThumbnail
-                      src={i.sku?.images?.[0]?.publicUrl}
-                      label={skuLabel(i.sku)}
-                    />
-                    <span>{skuLabel(i.sku)}</span>
-                  </div>
+                  <OrderProduct item={i} />
                 </td>
                 <td>{i.quantity}</td>
                 <td>{money(i.unitSalePrice)}</td>
@@ -507,9 +731,15 @@ function Detail({
           </div>
           {mode === "return" && (
             <form
+              noValidate
               onSubmit={(e) => {
                 e.preventDefault();
-                transition("RETURN_COMPLETED");
+                const body = validate(
+                  returnFeeSchema,
+                  { fee },
+                  e.currentTarget,
+                );
+                if (body) transition("RETURN_COMPLETED", body.fee);
               }}
             >
               <Field
@@ -519,6 +749,8 @@ function Detail({
                 required
                 value={fee}
                 change={setFee}
+                max={maxShippingFee}
+                error={errors.fee}
               />
               <Button type="submit" disabled={w.isPending}>
                 Xác nhận hoàn hàng
@@ -573,24 +805,18 @@ function OrderDateFilter({
   title,
   label,
   dates,
-  onChange,
 }: {
   title: string;
   label: string;
   dates: ReturnType<typeof useOrderDateFilter>;
-  onChange?: () => void;
 }) {
-  function change(key: keyof OrderDates, value: string) {
-    dates.setDate(key, value);
-    onChange?.();
-  }
   return (
     <div className="order-date-filter" role="group" aria-label={label}>
       <span className="order-date-title">{title}</span>
       <DayRange
         {...dates.draft}
-        setFrom={(from) => change("from", from)}
-        setTo={(to) => change("to", to)}
+        setFrom={(from) => dates.setDate("from", from)}
+        setTo={(to) => dates.setDate("to", to)}
         clearLabel="Tất cả"
       />
       {dates.invalid && (
@@ -641,7 +867,11 @@ function OrderBoard({ title }: { title?: ReactNode }) {
           Tạo đơn hàng
         </Button>
       </div>
-      <div className="order-filters">
+      <Load
+        loading={orders.isPending || priority.isPending || w.isPending}
+        error={orders.error ?? priority.error}
+      />
+      <div className="board" {...drag.boardProps}>
         <div className="order-keyword">
           <ListSearch
             label="Tìm đơn hàng"
@@ -660,12 +890,6 @@ function OrderBoard({ title }: { title?: ReactNode }) {
           label="Lọc theo ngày hoàn"
           dates={returnDates}
         />
-      </div>
-      <Load
-        loading={orders.isPending || priority.isPending || w.isPending}
-        error={orders.error ?? priority.error}
-      />
-      <div className="board" {...drag.boardProps}>
         {columns.map((c) => {
           const list = all.filter((o) => c.statuses.includes(o.status));
           const insertion = drag.insertion(
@@ -715,24 +939,27 @@ function OrderBoard({ title }: { title?: ReactNode }) {
                           {orderDay.format(new Date(o.orderDate))}
                         </span>
                       </time>
-                      <CardStatus
-                        status={o.status}
-                        busy={w.isPending}
-                        change={() => {
-                          if (o.status === "RETURNING") {
-                            setReviewReturn(true);
-                            select(o.id);
-                          } else if (o.status === "WAITING") {
-                            transitionOrder(w, o, "IN_TRANSIT");
-                          } else {
-                            transitionOrder(
-                              w,
-                              o,
-                              o.status === "NEW" ? "CONFIRMED" : "NEW",
-                            );
-                          }
-                        }}
-                      />
+                      <div className="order-card-tools">
+                        <CardStatus
+                          status={o.status}
+                          busy={w.isPending}
+                          change={() => {
+                            if (o.status === "RETURNING") {
+                              setReviewReturn(true);
+                              select(o.id);
+                            } else if (o.status === "WAITING") {
+                              transitionOrder(w, o, "IN_TRANSIT");
+                            } else {
+                              transitionOrder(
+                                w,
+                                o,
+                                o.status === "NEW" ? "CONFIRMED" : "NEW",
+                              );
+                            }
+                          }}
+                        />
+                        <CopyRecipient order={o} />
+                      </div>
                     </div>
                     <button className="card-main" onClick={() => select(o.id)}>
                       <strong className="order-meta-line">
@@ -843,7 +1070,6 @@ function OrderList({ cancelled }: { cancelled: boolean }) {
   const [selected, select] = useState("");
   const { search, setSearch, keyword, page, setPage, pageSize, setPageSize } =
     useListControls();
-  const dates = useOrderDateFilter();
   const [now, tick] = useState(Date.now());
   useEffect(() => {
     if (!cancelled) return;
@@ -853,34 +1079,23 @@ function OrderList({ cancelled }: { cancelled: boolean }) {
   const path = orderListPath(
     cancelled ? "/cancelled-orders" : "/orders",
     keyword,
-    cancelled ? dates.applied : undefined,
   );
   const orders = usePagedList<Order>(path, { page, pageSize });
   const w = useWrite();
   const rows = orders.data?.items;
   return (
     <>
-      <div className={cancelled ? "order-filters" : "toolbar"}>
-        <div className={cancelled ? "order-keyword" : undefined}>
-          <ListSearch
-            label="Tìm đơn hàng"
-            placeholder={
-              cancelled
-                ? "Tên người nhận hoặc điện thoại"
-                : "Tên, điện thoại, đơn vị hoặc mã vận đơn"
-            }
-            value={search}
-            onChange={setSearch}
-          />
-        </div>
-        {cancelled && (
-          <OrderDateFilter
-            title="Ngày hủy"
-            label="Lọc theo ngày hủy"
-            dates={dates}
-            onChange={() => setPage(1)}
-          />
-        )}
+      <div className="toolbar">
+        <ListSearch
+          label="Tìm đơn hàng"
+          placeholder={
+            cancelled
+              ? "Tên người nhận hoặc điện thoại"
+              : "Tên, điện thoại, đơn vị hoặc mã vận đơn"
+          }
+          value={search}
+          onChange={setSearch}
+        />
       </div>
       <Load loading={orders.isPending || w.isPending} error={orders.error} />
       {rows && (
@@ -969,7 +1184,12 @@ function OrderList({ cancelled }: { cancelled: boolean }) {
         onPageChange={setPage}
         onPageSizeChange={setPageSize}
       />
-      {selected && <Detail id={selected} close={() => select("")} />}
+      {selected &&
+        (cancelled ? (
+          <Detail id={selected} close={() => select("")} />
+        ) : (
+          <ShippingDetail id={selected} close={() => select("")} />
+        ))}
     </>
   );
 }

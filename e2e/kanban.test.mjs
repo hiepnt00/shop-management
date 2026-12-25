@@ -21,6 +21,17 @@ test(
         viewport: { width: 1440, height: 1100 },
         hasTouch: true,
       });
+      await page.addInitScript(() => {
+        const writes = [];
+        window.fixtureClipboardWrites = writes;
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async (text) => {
+              writes.push(text);
+            },
+          },
+        });
+      });
       const request = page.request;
       const headers = { "X-Requested-With": "XMLHttpRequest" };
       async function post(path, data) {
@@ -179,7 +190,22 @@ test(
       await openBoard();
       const pageTitle = page.locator(".order-page-title");
       await pageTitle.getByRole("heading", { name: "Đơn hàng" }).waitFor();
-      await pageTitle.getByRole("button", { name: "Tạo đơn hàng" }).waitFor();
+      await pageTitle.getByRole("button", { name: "Tạo đơn hàng" }).click();
+      const createOrder = page.getByRole("dialog", { name: "Tạo đơn hàng" });
+      await createOrder.getByRole("button", { name: "Lưu thay đổi" }).click();
+      assert.equal(
+        await createOrder.getByLabel("Người nhận").getAttribute("aria-invalid"),
+        "true",
+      );
+      assert.equal(
+        await createOrder
+          .getByRole("combobox", { name: "Sản phẩm - màu sắc - kích thước" })
+          .getAttribute("aria-invalid"),
+        "true",
+      );
+      await createOrder
+        .getByRole("button", { name: "Đóng", exact: true })
+        .click();
       const near = new Intl.DateTimeFormat("sv-SE", {
         timeZone: "Asia/Ho_Chi_Minh",
         year: "numeric",
@@ -198,26 +224,62 @@ test(
       });
       assert.equal(await returnDates.getByLabel("Từ ngày").inputValue(), "");
       assert.equal(await returnDates.getByLabel("Đến ngày").inputValue(), "");
-      const filterControls = [
-        page.getByRole("searchbox", { name: "Tìm đơn hàng" }),
-        deliveredDates,
-        returnDates,
-      ];
+      const keywordControl = page.getByRole("searchbox", {
+        name: "Tìm đơn hàng",
+      });
+      const filterControls = [keywordControl, deliveredDates, returnDates];
       const desktopBounds = await Promise.all(
         filterControls.map((el) => el.boundingBox()),
       );
       const centers = desktopBounds.map(({ y, height }) => y + height / 2);
       assert.ok(Math.max(...centers) - Math.min(...centers) <= 2);
-      const boardBounds = await page.locator(".board").boundingBox();
-      assert.ok(
-        desktopBounds.every(({ y, height }) => y + height < boardBounds.y),
+      const laneBounds = await Promise.all(
+        ["NEW", "SHIPPING", "DELIVERED", "RETURN"].map((column) =>
+          lane(column).boundingBox(),
+        ),
       );
+      assert.ok(
+        laneBounds.every(({ y }) => Math.abs(y - laneBounds[0].y) <= 1),
+      );
+      assert.ok(
+        desktopBounds.every(({ y, height }) => y + height < laneBounds[0].y),
+      );
+      assert.ok(Math.abs(desktopBounds[0].x - laneBounds[0].x) <= 1);
+      assert.ok(
+        Math.abs(
+          desktopBounds[0].x +
+            desktopBounds[0].width -
+            laneBounds[1].x -
+            laneBounds[1].width,
+        ) <= 1,
+      );
+      async function assertAligned(filter, column) {
+        const filterBounds = await filter.boundingBox();
+        const columnBounds = await lane(column).boundingBox();
+        assert.ok(Math.abs(filterBounds.x - columnBounds.x) <= 1);
+        assert.ok(Math.abs(filterBounds.width - columnBounds.width) <= 1);
+        assert.ok(filterBounds.y + filterBounds.height < columnBounds.y);
+      }
+      await assertAligned(deliveredDates, "DELIVERED");
+      await assertAligned(returnDates, "RETURN");
       await page.setViewportSize({ width: 320, height: 568 });
-      for (const control of filterControls) {
+      const board = page.locator(".board");
+      assert.ok(await board.evaluate((el) => el.scrollWidth > el.clientWidth));
+      for (const [control, column] of [
+        [keywordControl, null],
+        [deliveredDates, "DELIVERED"],
+        [returnDates, "RETURN"],
+      ]) {
+        await control.scrollIntoViewIfNeeded();
         const { x, width } = await control.boundingBox();
         assert.ok(x >= 0 && x + width <= 321);
+        if (column) await assertAligned(control, column);
       }
       await page.setViewportSize({ width: 1440, height: 1100 });
+      await board.evaluate((el) => {
+        el.scrollLeft = 0;
+        window.scrollTo(0, 0);
+      });
       assert.equal(
         await deliveredDates.getByLabel("Từ ngày").inputValue(),
         rangeStart,
@@ -345,6 +407,13 @@ test(
         await detail.getByRole("button", { name: "Đóng", exact: true }).click();
         await detail.waitFor({ state: "hidden" });
       }
+      const copyLabel = "Sao chép thông tin người nhận";
+      const expectedCopy = `${a.customerName}, ${a.phone}, ${a.shippingAddress}`;
+      await card(a).getByRole("button", { name: copyLabel }).click();
+      await page.waitForFunction(
+        () => window.fixtureClipboardWrites.length === 1,
+      );
+      assert.equal(await page.getByRole("dialog").count(), 0);
       await card(a).locator(".card-main").click();
       await detail
         .locator("thead th")
@@ -360,6 +429,14 @@ test(
             .innerText()
         ).trim(),
         "—",
+      );
+      await detail.getByRole("button", { name: copyLabel }).click();
+      await page.waitForFunction(
+        () => window.fixtureClipboardWrites.length === 2,
+      );
+      assert.deepEqual(
+        await page.evaluate(() => window.fixtureClipboardWrites),
+        [expectedCopy, expectedCopy],
       );
       await detail.getByRole("button", { name: "Sửa vận chuyển" }).click();
       const shippingForm = page.getByRole("dialog", {
@@ -658,25 +735,23 @@ test(
         .getByRole("navigation", { name: "Điều hướng chính" })
         .getByRole("button", { name: "Đơn đã hủy", exact: true })
         .click();
-      const cancelledDates = page.getByRole("group", {
-        name: "Lọc theo ngày hủy",
+      assert.equal(await page.locator('input[type="date"]').count(), 0);
+      const searchedCancelled = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/cancelled-orders" &&
+          url.searchParams.get("q") === a.customerName
+        );
       });
-      assert.equal(
-        await cancelledDates.getByLabel("Từ ngày").inputValue(),
-        rangeStart,
-      );
-      assert.equal(
-        await cancelledDates.getByLabel("Đến ngày").inputValue(),
-        today,
-      );
       await page.getByLabel("Tìm đơn hàng").fill(a.customerName);
+      const cancelledList = await searchedCancelled;
+      const cancelledParams = new URL(cancelledList.url()).searchParams;
+      assert.ok(cancelledList.ok());
+      assert.equal(
+        cancelledParams.has("from") || cancelledParams.has("to"),
+        false,
+      );
       const row = page.getByRole("row").filter({ hasText: a.customerName });
-      await row.waitFor();
-      await cancelledDates.getByLabel("Đến ngày").fill(yesterday);
-      await row.waitFor({ state: "hidden" });
-      await cancelledDates
-        .getByRole("button", { name: "Tất cả thời gian" })
-        .click();
       await row.waitFor();
     } finally {
       await browser.close();

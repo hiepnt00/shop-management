@@ -92,8 +92,9 @@ kiểm tra thu gọn thanh bên, kích thước hộp xác nhận và toast tự
 Chạy `node --env-file=.env --test e2e/receipt-confirm.test.mjs` trên stack thử
 để kiểm tra form một ô số lượng, tổng nhập, xác nhận nhận đủ và hoàn tác nhận
 hàng. Kịch bản `e2e/kanban.test.mjs` thử chuyển trạng thái trực tiếp, giữ
-thứ tự ưu tiên khi tìm kiếm, lọc ngày giao và ngày hủy, cảnh báo thiếu nhiều
-biến thể, giá nhập FIFO và COD tự tính. Kịch bản `e2e/lists.test.mjs` kiểm
-tra tìm theo nhiều trường, chuyển trang và về trang đầu khi đổi từ khóa.
+thứ tự ưu tiên khi tìm kiếm, canh bộ lọc ngày giao và ngày hoàn với các cột,
+tìm đơn đã hủy, cảnh báo thiếu nhiều biến thể, giá nhập FIFO và COD tự tính.
+Kịch bản `e2e/lists.test.mjs` kiểm tra tìm theo nhiều trường, chuyển trang
+và về trang đầu khi đổi từ khóa.
 
 Khi nâng cấp sang ảnh theo biến thể, migration gắn ảnh cũ cho các SKU đã tồn tại của cùng sản phẩm. Mỗi SKU có bản ghi và thứ tự ảnh riêng, còn tệp cũ được dùng chung tới khi không còn SKU tham chiếu. Sao lưu PostgreSQL và volume ảnh trước khi nâng cấp.

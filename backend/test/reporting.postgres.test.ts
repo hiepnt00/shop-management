@@ -8,9 +8,10 @@ import {
   AdvertisingController,
   ExpenseController,
 } from "../src/reporting/expenses.controller";
+import { OrdersService } from "../src/domain/orders.service";
 import { PurchasingService } from "../src/domain/purchasing.service";
 import { InventoryReconciliationService } from "../src/domain/store";
-import { adMetrics } from "../src/reporting/finance";
+import { adMetrics, dayKey } from "../src/reporting/finance";
 
 test("unrepresentable VND advertising cost is rejected", () => {
   assert.throws(() =>
@@ -30,6 +31,201 @@ test("unrepresentable VND advertising cost is rejected", () => {
   );
 });
 const url = process.env.DOMAIN_TEST_DATABASE_URL;
+test(
+  "dashboard reflects delivery, return fees and cancellation through order actions",
+  { skip: !url },
+  async () => {
+    const testUrl = new URL(url!);
+    assert.ok(
+      ["localhost", "127.0.0.1", "db-test"].includes(testUrl.hostname) &&
+        testUrl.pathname.endsWith("_test"),
+    );
+    const db = new PrismaService({ datasourceUrl: url });
+    const store = new InventoryReconciliationService(db);
+    const reports = new ReportService(db);
+    const orders = new OrdersService(store);
+    const receipts = new PurchasingService(store);
+    const key = randomUUID();
+    const orderDate = "2044-05-17";
+    let orderId: string | undefined;
+    try {
+      const starting = await reports.read();
+      const startingStatuses = await reports.statuses(orderDate, orderDate);
+      const product = await db.product.create({
+        data: {
+          code: key,
+          name: key,
+          skus: { create: { skuCode: key } },
+        },
+        include: { skus: true },
+      });
+      const skuId = product.skus[0].id;
+      const receipt = await receipts.create({
+        supplierName: key,
+        isPaid: true,
+        lines: [{ skuId, orderedQuantity: 1, unitCost: 40 }],
+      });
+      const received = await receipts.confirm(receipt.id, {});
+      const order = await orders.create({
+        customerName: key,
+        phone: "0",
+        shippingAddress: "Fixture",
+        orderDate,
+        items: [{ skuId, quantity: 1, unitSalePrice: 120 }],
+        shipping: { shippingFee: 11, shippingPayer: "SHOP" },
+      });
+      orderId = order.id;
+      const move = (targetColumn: string, targetStatus: string) =>
+        orders.move(order.id, { targetColumn, targetStatus });
+      const fees = () =>
+        db.expense.findMany({
+          where: {
+            sourceType: "RETURN_SHIPPING",
+            sourceId: { startsWith: order.id + "/" },
+          },
+        });
+      const fields = [
+        "revenue",
+        "cogs",
+        "moneyCollected",
+        "shopShipping",
+        "generalExpenses",
+        "profit",
+        "totalExpenses",
+        "capitalSpent",
+      ] as const;
+      async function check(
+        status: string,
+        contribution: Partial<Record<(typeof fields)[number], number>>,
+        topQuantity?: number,
+      ) {
+        const { summary, top } = await reports.read();
+        for (const field of fields)
+          assert.equal(
+            BigInt(summary[field]) - BigInt(starting.summary[field]),
+            BigInt(contribution[field] ?? 0),
+            status + " · " + field,
+          );
+        assert.equal(
+          top.find((entry) => entry.id === product.id)?.quantity,
+          topQuantity,
+        );
+        const expectedCounts = new Map(
+          startingStatuses.map((entry) => [entry.status, entry.count]),
+        );
+        expectedCounts.set(status, (expectedCounts.get(status) ?? 0) + 1);
+        assert.deepEqual(
+          new Map(
+            (await reports.statuses(orderDate, orderDate)).map((entry) => [
+              entry.status,
+              entry.count,
+            ]),
+          ),
+          expectedCounts,
+        );
+      }
+      await move("SHIPPING", "WAITING");
+      await move("SHIPPING", "IN_TRANSIT");
+      const delivered = await move("DELIVERED", "DELIVERED");
+      const deliveredContribution = {
+        revenue: 120,
+        cogs: 40,
+        moneyCollected: 120,
+        shopShipping: 11,
+        profit: 69,
+        totalExpenses: 51,
+        capitalSpent: 51,
+      };
+      await check("DELIVERED", deliveredContribution, 1);
+      await move("RETURN", "RETURNING");
+      const unrecognized = { capitalSpent: 51, totalExpenses: 40 };
+      await check("RETURNING", unrecognized);
+      assert.equal((await fees()).length, 0);
+
+      const completeReturn = () =>
+        orders.move(order.id, {
+          targetColumn: "RETURN",
+          targetStatus: "RETURN_COMPLETED",
+          actualReturnShippingFee: 13,
+        });
+      const completed = await completeReturn();
+      await completeReturn();
+      const [fee, ...duplicates] = await fees();
+      assert.ok(completed.returnCompletedAt && received.receivedAt);
+      assert.equal(duplicates.length, 0);
+      assert.equal(fee.amount, 13);
+      const feeDay = dayKey(completed.returnCompletedAt);
+      assert.equal(dayKey(fee.expenseDate), feeDay);
+      const returnDay = (await reports.read(feeDay, feeDay)).series[0];
+      const startingReturnDay = starting.series.find(
+        (row) => row.date === feeDay,
+      );
+      assert.equal(
+        BigInt(returnDay.generalExpenses) -
+          BigInt(startingReturnDay?.generalExpenses ?? 0),
+        13n,
+      );
+      assert.equal(
+        BigInt(returnDay.totalExpenses) -
+          BigInt(startingReturnDay?.totalExpenses ?? 0),
+        dayKey(received.receivedAt) === feeDay ? 53n : 13n,
+      );
+      await check("RETURN_COMPLETED", {
+        generalExpenses: 13,
+        profit: -13,
+        totalExpenses: 53,
+        capitalSpent: 64,
+      });
+
+      await orders.updateShipping(order.id, { actualReturnShippingFee: 19 });
+      const updatedFee = await fees();
+      assert.deepEqual(
+        updatedFee.map((row) => row.amount),
+        [19],
+      );
+      assert.deepEqual(updatedFee[0].expenseDate, fee.expenseDate);
+      await check("RETURN_COMPLETED", {
+        generalExpenses: 19,
+        profit: -19,
+        totalExpenses: 59,
+        capitalSpent: 70,
+      });
+
+      const restoredDelivery = await orders.move(order.id, {
+        targetColumn: "DELIVERED",
+        targetStatus: "DELIVERED",
+        confirmReturnCorrection: true,
+        expectedUpdatedAt: (await orders.get(order.id)).updatedAt.toISOString(),
+      });
+      assert.deepEqual(restoredDelivery.deliveredAt, delivered.deliveredAt);
+      assert.equal((await fees()).length, 0);
+      await check("DELIVERED", deliveredContribution, 1);
+      await orders.cancel(order.id);
+      await check("CANCELLED", unrecognized);
+      assert.equal((await fees()).length, 0);
+      await orders.restore(order.id);
+      await check("NEW", unrecognized);
+    } finally {
+      try {
+        if (orderId)
+          await db.expense.deleteMany({
+            where: {
+              sourceType: "RETURN_SHIPPING",
+              sourceId: { startsWith: orderId + "/" },
+            },
+          });
+        await db.$transaction([
+          db.salesOrder.deleteMany({ where: { customerName: key } }),
+          db.purchaseReceipt.deleteMany({ where: { supplierName: key } }),
+          db.sku.deleteMany({ where: { product: { code: key } } }),
+          db.product.deleteMany({ where: { code: key } }),
+        ]);
+      } finally {
+        await db.$disconnect();
+      }
+    }
+  },
+);
 test(
   "expense and advertising pages count only keyword and date matches",
   { skip: !url },

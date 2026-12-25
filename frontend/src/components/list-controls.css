@@ -3,17 +3,17 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 6px 14px;
   min-inline-size: 0;
   margin-block: 12px;
-  padding: 9px 12px;
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface-subtle);
 }
 
 .list-pagination-summary {
-  flex: 1 1 11rem;
+  flex: 1 1 max-content;
   min-inline-size: 0;
   color: var(--muted);
   font-size: 13px;
@@ -24,7 +24,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px 12px;
+  gap: 6px 10px;
   max-inline-size: 100%;
 }
 
@@ -37,9 +37,9 @@
 }
 
 .list-pagination .list-page-size select {
-  inline-size: 4.5rem;
-  min-block-size: 38px;
-  padding: 5px 6px 5px 9px;
+  inline-size: 4rem;
+  min-block-size: 32px;
+  padding: 3px 6px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -50,15 +50,15 @@
 }
 
 .list-pagination-buttons button {
-  min-block-size: 38px;
+  min-block-size: 32px;
   gap: 4px;
-  padding: 5px 8px;
+  padding: 3px 7px;
   border-radius: 7px;
   font-size: 12px;
   white-space: nowrap;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 420px) {
   .list-pagination {
     padding-inline: 9px;
   }
@@ -68,8 +68,17 @@
     justify-content: space-between;
   }
 
+  .list-pagination-button-label {
+    display: none;
+  }
+
   .list-pagination .list-page-size select,
   .list-pagination-buttons button {
-    min-block-size: 44px;
+    min-block-size: 40px;
+  }
+
+  .list-pagination-buttons button {
+    inline-size: 40px;
+    padding: 0;
   }
 }

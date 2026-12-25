@@ -310,6 +310,17 @@ label {
   font-size: 13px;
   font-weight: 600;
 }
+.field-error {
+  color: var(--danger-text);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
 input,
 select,
 textarea {
@@ -402,7 +413,7 @@ input[type="date"] {
     :is(.brand-name, .nav-label, .nav-chevron, .account > div) {
     display: none;
   }
-  .shell.sidebar-collapsed nav button {
+  .shell.sidebar-collapsed aside nav button {
     justify-content: center;
     padding-inline: 8px;
   }
@@ -414,12 +425,12 @@ input[type="date"] {
     margin-left: 0;
   }
 }
-.shell nav {
+.shell aside nav {
   overflow-y: auto;
   display: grid;
   gap: 4px;
 }
-.shell nav button {
+.shell aside nav button {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -430,24 +441,24 @@ input[type="date"] {
   font-size: 14px;
   font-weight: 500;
 }
-.shell nav button:nth-child(8) {
+.shell aside nav button:nth-child(8) {
   margin-top: 18px;
 }
-.shell nav button:hover {
+.shell aside nav button:hover {
   background: var(--sidebar-hover);
 }
-.shell nav button:focus-visible {
+.shell aside nav button:focus-visible {
   outline-offset: -3px;
 }
-.shell nav button.active:focus-visible {
+.shell aside nav button.active:focus-visible {
   outline-color: var(--nav-active-text);
 }
-.shell nav button.active {
+.shell aside nav button.active {
   background: var(--nav-active);
   color: var(--nav-active-text);
   font-weight: 680;
 }
-.shell nav button svg:last-child:not(:first-child) {
+.shell aside nav button svg:last-child:not(:first-child) {
   margin-left: auto;
 }
 .account {
@@ -778,12 +789,14 @@ td b,
 .board {
   display: grid;
   grid-template-columns: repeat(4, minmax(190px, 1fr));
+  container-type: inline-size;
   gap: 12px;
   overflow-x: auto;
   align-items: stretch;
   padding-bottom: 10px;
 }
 .lane {
+  grid-row: 2;
   position: relative;
   background: var(--lane);
   border: 1px solid var(--border);
@@ -1034,6 +1047,12 @@ td b,
 }
 .sheet-head button {
   flex: none;
+}
+.sheet-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
 }
 .sheet-body {
   flex: 1;

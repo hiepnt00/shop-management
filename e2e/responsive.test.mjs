@@ -126,9 +126,14 @@ test(
           await page.getByRole("button", { name: "Thêm sản phẩm" }).click();
           await dialog.getByRole("button", { name: "Thêm biến thể" }).click();
           await dialog.getByRole("button", { name: "Lưu thay đổi" }).click();
+          await dialog
+            .getByText("Nhập tên sản phẩm.", { exact: true })
+            .waitFor();
           assert.equal(
-            (await dialog.locator("input:invalid").count()) > 0,
-            true,
+            await dialog
+              .getByLabel("Tên sản phẩm")
+              .getAttribute("aria-invalid"),
+            "true",
           );
           assert.equal(
             await dialog.getByLabel("Mã sản phẩm", { exact: true }).count(),
@@ -142,6 +147,7 @@ test(
           for (const [i, color] of ["Xanh", "Đỏ"].entries()) {
             await dialog.getByLabel("Màu", { exact: true }).nth(i).fill(color);
             await dialog.getByLabel("Kích cỡ").nth(i).fill("M");
+            await dialog.getByLabel("Giá bán (₫)").nth(i).fill("12345");
           }
           await variantRows
             .first()
@@ -386,11 +392,13 @@ test(
             .first()
             .getByRole("button", { name: "Dời ảnh 2 sang trái" })
             .click();
+          await variantRows.first().getByLabel("Giá bán (₫)").fill("");
           const updated = patchResponse();
           await dialog.getByRole("button", { name: "Lưu thay đổi" }).click();
           const response = await updated;
           assert.equal(response.status(), 200);
           const result = await response.json();
+          assert.equal(result.skus[0].defaultSalePrice, 0);
           assert.equal(result.skus[0].images[1].publicUrl, coverImage);
           assert.equal(result.skus[1].images[0].publicUrl, orderImage);
           coverImage = result.skus[0].images[0].publicUrl;
@@ -443,6 +451,15 @@ test(
           await close();
         }
         await navigate(page, "Vận chuyển COD");
+        const shippingPath = `/api/v1/orders/${fixtureOrder.id}/shipping`;
+        async function setTracking(code) {
+          const updated = await page.request.patch(shippingPath, {
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+            data: { trackingCode: code },
+          });
+          assert.ok(updated.ok());
+        }
+        if (width === 1440) await setTracking("Tracking after initial view");
         await page.getByRole("searchbox", { name: "Tìm đơn hàng" }).fill(code);
         await page
           .getByRole("row")
@@ -450,9 +467,17 @@ test(
           .getByRole("button")
           .first()
           .click();
-        await dialog.getByRole("button", { name: "Sửa vận chuyển" }).waitFor();
+        await page
+          .getByRole("dialog", { name: `Vận chuyển COD · ${code}` })
+          .waitFor();
+        const fee = dialog.getByLabel("Phí vận chuyển (₫)");
+        await fee.waitFor();
         await checkBounds(dialog);
         assert.ok(!(await dialog.innerText()).includes(fixtureOrder.orderCode));
+        assert.equal(
+          await dialog.getByRole("button", { name: "Sửa vận chuyển" }).count(),
+          0,
+        );
         const thumbnail = dialog.locator(".product-thumbnail");
         assert.equal(
           await thumbnail.locator("img").getAttribute("src"),
@@ -488,14 +513,50 @@ test(
         await page.keyboard.press("Escape");
         await lightbox.waitFor({ state: "hidden" });
         await dialog.waitFor();
-        await dialog.getByRole("button", { name: "Sửa vận chuyển" }).click();
         await checkSave(dialog);
+        if (width === 1440) {
+          assert.equal(
+            await dialog.getByLabel("Mã vận đơn").inputValue(),
+            "Tracking after initial view",
+          );
+          await setTracking("Tracking from another session");
+          const save = dialog.getByRole("button", { name: "Lưu thay đổi" });
+          await fee.fill("-1");
+          await save.click();
+          assert.equal(await fee.getAttribute("aria-invalid"), "true");
+          await fee.fill("25000");
+          await dialog.getByLabel("Bên trả phí").selectOption("CUSTOMER");
+          const saved = page.waitForResponse(
+            (r) =>
+              r.url().endsWith(`/orders/${fixtureOrder.id}/shipping`) &&
+              r.request().method() === "PATCH",
+          );
+          await save.click();
+          const update = await saved;
+          assert.ok(update.ok());
+          assert.deepEqual(update.request().postDataJSON(), {
+            shippingFee: 25000,
+            shippingPayer: "CUSTOMER",
+          });
+          const shipping = await update.json();
+          assert.equal(shipping.shippingFee, 25000);
+          assert.equal(shipping.codAmount, 25100);
+          assert.equal(shipping.trackingCode, "Tracking from another session");
+          await dialog.waitFor({ state: "hidden" });
+        }
         console.info("Verified drawers at " + width + "×" + height);
-        await close();
         if (await dialog.isVisible()) await close();
       }
       await navigate(page, "Đơn hàng");
+      const matchedOrders = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/orders" &&
+          url.searchParams.get("q") === code
+        );
+      });
       await page.getByLabel("Tìm đơn hàng").fill(code);
+      assert.ok((await matchedOrders).ok());
       const card = page.locator(
         '.order-card[data-order-id="' + fixtureOrder.id + '"]',
       );

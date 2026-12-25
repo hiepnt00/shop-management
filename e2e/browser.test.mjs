@@ -22,15 +22,23 @@ test(
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.goto("/");
+      const signIn = page.getByRole("button", {
+        name: "Đăng nhập",
+        exact: true,
+      });
+      await signIn.click();
+      await page.getByText("Nhập tên đăng nhập.", { exact: true }).waitFor();
+      assert.equal(
+        await page.getByLabel("Tên đăng nhập").getAttribute("aria-invalid"),
+        "true",
+      );
       await page
         .getByLabel("Tên đăng nhập")
         .fill(process.env.INITIAL_ADMIN_USERNAME);
       await page
         .locator("input[type=password]")
         .fill(process.env.INITIAL_ADMIN_PASSWORD);
-      await page
-        .getByRole("button", { name: "Đăng nhập", exact: true })
-        .click();
+      await signIn.click();
       await page.getByRole("heading", { name: "Tổng quan cửa hàng" }).waitFor();
       const nav = page.getByRole("navigation");
       for (const section of [
@@ -52,9 +60,30 @@ test(
       }
       const description = "Browser fixture " + randomUUID();
       await page.getByRole("button", { name: "Thêm chi phí" }).click();
+      const amount = page.getByLabel("Số tiền (₫)");
+      const expenseSave = page.getByRole("button", { name: "Lưu thay đổi" });
+      await amount.fill("-1");
+      await expenseSave.click();
+      assert.equal(await amount.getAttribute("aria-invalid"), "true");
+      assert.equal(
+        await page.getByLabel("Diễn giải").getAttribute("aria-invalid"),
+        "true",
+      );
+      await page.waitForFunction(() =>
+        document.activeElement?.matches('[aria-invalid="true"]'),
+      );
       await page.getByLabel("Diễn giải").fill(description);
-      await page.getByLabel("Số tiền (₫)").fill("12500");
-      await page.getByRole("button", { name: "Lưu thay đổi" }).click();
+      await amount.fill("12500");
+      const expenseResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/v1/expenses") &&
+          response.request().method() === "POST",
+      );
+      await expenseSave.click();
+      assert.equal((await expenseResponse).status(), 201);
+      await page
+        .getByRole("dialog", { name: "Thêm chi phí phát sinh" })
+        .waitFor({ state: "hidden" });
       await page
         .getByRole("searchbox", { name: "Tìm chi phí phát sinh" })
         .fill(description);

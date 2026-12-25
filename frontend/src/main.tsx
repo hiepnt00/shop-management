@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Provider, useDispatch, useSelector } from "react-redux";
@@ -8,6 +8,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { z } from "zod";
 import {
   ArrowRight,
   BarChart3,
@@ -44,7 +45,8 @@ import {
 } from "./store";
 import { api, ApiError, useRead } from "./lib/api";
 import { Button } from "./components/ui/button";
-import { Load } from "./components/common";
+import { FieldError, Load } from "./components/common";
+import { requiredText, useFormValidation } from "./lib/form-validation";
 import { ConfirmProvider } from "./components/ConfirmDialog";
 import { ThemePicker, type ThemePickerProps } from "./components/ThemePicker";
 import { Catalog } from "./features/catalog";
@@ -85,13 +87,32 @@ function Brand() {
     </div>
   );
 }
+const loginForm = z.object({
+  username: requiredText("Tên đăng nhập", 128),
+  password: z
+    .string()
+    .min(1, "Nhập mật khẩu.")
+    .refine(
+      (password) => new TextEncoder().encode(password).length <= 72,
+      "Mật khẩu vượt quá độ dài cho phép.",
+    ),
+});
+
 function Login(themePicker: ThemePickerProps) {
+  const id = useId();
+  const { errors, validate } = useFormValidation();
+  const pendingCredentials = useRef<z.output<typeof loginForm>>();
   const [username, user] = useState(""),
     [password, pass] = useState(""),
     [reveal, setReveal] = useState(false);
   const query = useQueryClient();
   const login = useMutation({
-    mutationFn: () => api<User>("/auth/login", "POST", { username, password }),
+    mutationFn: () => {
+      const credentials = pendingCredentials.current;
+      pendingCredentials.current = undefined;
+      if (!credentials) throw new Error("Nhập thông tin đăng nhập.");
+      return api<User>("/auth/login", "POST", credentials);
+    },
     onSuccess: async () => {
       pass("");
       await query.invalidateQueries({ queryKey: ["/auth/me"] });
@@ -119,26 +140,52 @@ function Login(themePicker: ThemePickerProps) {
           <p className="muted">Truy cập tài khoản quản lý cửa hàng.</p>
         </div>
         <form
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            login.mutate();
+            if (login.isPending) return;
+            const credentials = validate(
+              loginForm,
+              { username, password },
+              e.currentTarget,
+            );
+            if (credentials) {
+              pendingCredentials.current = credentials;
+              login.mutate();
+            }
           }}
         >
           <label>
-            Tên đăng nhập
+            <span id={`${id}-username`}>Tên đăng nhập</span>
             <input
               autoFocus
-              required
+              aria-labelledby={`${id}-username`}
+              aria-required="true"
+              aria-invalid={!!errors.username || undefined}
+              aria-describedby={
+                errors.username ? `${id}-username-error` : undefined
+              }
               autoComplete="username"
               value={username}
               onChange={(e) => user(e.target.value)}
             />
+            {errors.username && (
+              <FieldError
+                id={`${id}-username-error`}
+                message={errors.username}
+              />
+            )}
           </label>
           <label>
-            Mật khẩu
+            <span id={`${id}-password`}>Mật khẩu</span>
             <div className="password">
               <input
-                required
+                aria-labelledby={`${id}-password`}
+                aria-required="true"
+                aria-invalid={!!errors.password || undefined}
+                aria-describedby={
+                  errors.password ? `${id}-password-error` : undefined
+                }
                 autoComplete="current-password"
                 type={reveal ? "text" : "password"}
                 value={password}
@@ -152,6 +199,12 @@ function Login(themePicker: ThemePickerProps) {
                 {reveal ? <EyeOff size={17} /> : <Eye size={17} />}
               </button>
             </div>
+            {errors.password && (
+              <FieldError
+                id={`${id}-password-error`}
+                message={errors.password}
+              />
+            )}
           </label>
           <Load loading={false} error={login.error} />
           <Button type="submit" disabled={login.isPending}>

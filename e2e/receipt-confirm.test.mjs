@@ -56,6 +56,15 @@ test(
         .click();
       await page.getByRole("button", { name: "Tạo phiếu nhập" }).click();
       const form = page.getByRole("dialog", { name: "Tạo phiếu nhập" });
+      await form.getByRole("button", { name: "Lưu thay đổi" }).click();
+      assert.equal(
+        await form.getByLabel("Nhà cung cấp").getAttribute("aria-invalid"),
+        "true",
+      );
+      assert.equal(
+        await form.getByRole("combobox").getAttribute("aria-invalid"),
+        "true",
+      );
       await form.getByLabel("Nhà cung cấp").fill(name);
       await form
         .getByRole("combobox")

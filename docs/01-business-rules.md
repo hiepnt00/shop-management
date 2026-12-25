@@ -78,7 +78,7 @@ Meaning:
 - Cancelled orders leave main Kanban but remain stored.
 - Cancellation releases reservations and removes shortage demand; released stock reallocates by priority.
 - No hard delete of transactional orders.
-- The Cancelled Orders table supports keyword search and filters on cancellation date. It defaults to the latest 14 calendar days in the shop time zone.
+- The Cancelled Orders table searches by keyword across all cancellation dates and shows when each order was cancelled.
 - Within 24 hours of current cancellation: green border/status and enabled Restore button.
 - After 24 hours: restore disabled; create a new order to proceed.
 - Backend checks 24h from current cancelledAt.

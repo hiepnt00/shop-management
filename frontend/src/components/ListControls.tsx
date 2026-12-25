@@ -112,17 +112,21 @@ export function ListPagination({
         <div className="list-pagination-buttons">
           <Button
             variant="outline"
+            aria-label="Trước"
             disabled={!canNavigate || page === 1}
             onClick={() => onPageChange(page - 1)}
           >
-            <ChevronLeft size={16} aria-hidden="true" /> Trước
+            <ChevronLeft size={16} aria-hidden="true" />
+            <span className="list-pagination-button-label">Trước</span>
           </Button>
           <Button
             variant="outline"
+            aria-label="Sau"
             disabled={!canNavigate || page >= lastPage}
             onClick={() => onPageChange(page + 1)}
           >
-            Sau <ChevronRight size={16} aria-hidden="true" />
+            <span className="list-pagination-button-label">Sau</span>
+            <ChevronRight size={16} aria-hidden="true" />
           </Button>
         </div>
       </div>

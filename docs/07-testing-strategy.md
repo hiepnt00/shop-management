@@ -80,11 +80,23 @@ Exercise the four theme swatches, desktop sidebar persistence, compact confirmat
 and top-center toast timing. Verify that a form error toast can be dismissed
 while the form stays open.
 
+Test localized field validation, including blank input and real zero amounts.
+Verify the COD list opens directly to shipping fields and saves from that modal.
+Check the exact clipboard text from both the order card and order detail.
+
+### Dashboard lifecycle
+Verify delivery metrics disappear when a sale enters Returning or is cancelled.
+Verify completing a return records one fee on the completion date. Verify fee
+edits, reversing the return and restoring a cancellation update the related
+totals and counts. The status chart groups the current states by order date.
+
 ### Search and paging
 Verify a result set across two API pages, searches by variant, supplier and
 cost fields, and page reset on a new keyword or page size. Check that pager
-controls fit a 320 px viewport. Verify independent delivery, return and
-cancellation date bounds and that hidden New priorities survive filtering.
+controls fit a 320 px viewport. Verify the delivery and return filters align
+with their columns during horizontal scrolling and apply independent date
+bounds. Verify keyword search on Cancelled sends no date bounds and that hidden
+New priorities survive filtering on the board.
 Order cost fixtures cover multiple FIFO lots and shortages.
 
 ## Invariants

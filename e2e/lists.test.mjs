@@ -109,6 +109,18 @@ test(
         .getByText("Trang 1 / 2 · 21 kết quả", { exact: true })
         .waitFor();
       assert.equal(await bodyRows.count(), 20);
+      const desktopButtons = [
+        pager.getByText("Trang 1 / 2 · 21 kết quả", { exact: true }),
+        size,
+        pager.getByRole("button", { name: "Trước" }),
+        pager.getByRole("button", { name: "Sau" }),
+      ];
+      const desktopBounds = await Promise.all(
+        desktopButtons.map((control) => control.boundingBox()),
+      );
+      const centers = desktopBounds.map(({ y, height }) => y + height / 2);
+      assert.ok(Math.max(...centers) - Math.min(...centers) <= 2);
+      assert.ok(desktopBounds.slice(2).every(({ height }) => height <= 33));
       const next = pageResponse("/products", collection, 2);
       await pager.getByRole("button", { name: "Sau" }).click();
       const second = await (await next).json();

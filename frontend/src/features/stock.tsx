@@ -1,7 +1,15 @@
 import { useEffect, useId, useState } from "react";
 import { Plus } from "lucide-react";
+import { z } from "zod";
 import { useRead, usePagedList, useWrite } from "../lib/api";
 import { localDay, money } from "../lib/domain";
+import {
+  optionalCalendarDate,
+  optionalText,
+  requiredText,
+  useFormValidation,
+  wholeNumber,
+} from "../lib/form-validation";
 import { skuLabel } from "../lib/sku-label";
 import { Empty, Field, Load, Panel, Save, Table } from "../components/common";
 import {
@@ -14,8 +22,36 @@ import { Button } from "../components/ui/button";
 import { useConfirm } from "../components/ConfirmDialog";
 import { LineEditor, blankLine, type LineInput } from "../components/lines";
 import type { Receipt, Stock } from "../types";
+
+const receiptLine = z.object({
+  skuId: z.string().uuid("Chọn sản phẩm."),
+  orderedQuantity: wholeNumber("Số lượng", { min: 1 }),
+  unitCost: wholeNumber("Giá nhập"),
+});
+const receivedLine = receiptLine
+  .extend({ receivedQuantity: wholeNumber("Số lượng") })
+  .refine((line) => line.receivedQuantity <= line.orderedQuantity, {
+    path: ["receivedQuantity"],
+    message: "Số lượng thực nhận không được vượt quá số lượng đặt.",
+  });
+
+function receiptFields(received: boolean) {
+  return z.object({
+    supplierName: requiredText("Nhà cung cấp", 1000),
+    orderedAt: optionalCalendarDate("Ngày đặt"),
+    note: optionalText("Ghi chú", 4000),
+    isPaid: z.boolean(),
+    lines: z
+      .array(received ? receivedLine : receiptLine)
+      .min(1, "Thêm ít nhất một sản phẩm.")
+      .max(200, "Chỉ được thêm tối đa 200 dòng sản phẩm."),
+  });
+}
+
 function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
   const formId = useId();
+  const { errors, validate } = useFormValidation();
+  const received = r?.status === "RECEIVED";
   const [supplier, setSupplier] = useState(r?.supplierName || ""),
     [day, setDay] = useState(localDay(r?.orderedAt)),
     [note, setNote] = useState(r?.note || ""),
@@ -30,36 +66,37 @@ function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
     >
       <form
         id={formId}
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
+          const values = validate(
+            receiptFields(received),
+            {
+              supplierName: supplier,
+              orderedAt: day,
+              note,
+              isPaid: paid,
+              lines: rows,
+            },
+            e.currentTarget,
+          );
+          if (!values) return;
           w.mutate({
             path: r ? "/purchase-receipts/" + r.id : "/purchase-receipts",
             method: r ? "PATCH" : "POST",
             body: {
-              supplierName: supplier,
-              orderedAt: day,
-              isPaid: paid,
+              ...values,
               ...(r
                 ? {
                     expectedStatus: r.status,
                     expectedReceivedAt: r.receivedAt ?? null,
                   }
                 : {}),
-              note,
-              lines: rows.map(
-                ({ skuId, orderedQuantity, receivedQuantity, unitCost }) => ({
-                  skuId,
-                  orderedQuantity,
-                  receivedQuantity:
-                    r?.status === "RECEIVED" ? receivedQuantity : undefined,
-                  unitCost,
-                }),
-              ),
             },
           });
         }}
       >
-        {r?.status === "RECEIVED" && (
+        {received && (
           <p className="notice">
             Sửa phiếu đã nhận sẽ tính lại giá vốn FIFO và lợi nhuận của các đơn
             liên quan.
@@ -70,15 +107,21 @@ function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
           required
           value={supplier}
           change={setSupplier}
+          error={errors.supplierName}
         />
         <Field
           label="Ngày đặt"
           type="date"
-          required
           value={day}
           change={setDay}
+          error={errors.orderedAt}
         />
-        <Field label="Ghi chú" value={note} change={setNote} />
+        <Field
+          label="Ghi chú"
+          value={note}
+          change={setNote}
+          error={errors.note}
+        />
         <label className="check">
           <input
             type="checkbox"
@@ -89,9 +132,11 @@ function ReceiptForm({ r, close }: { r?: Receipt; close: () => void }) {
         </label>
         <LineEditor
           receipt
-          received={r?.status === "RECEIVED"}
+          received={received}
           rows={rows}
           setRows={setRows}
+          errors={errors}
+          errorPath="lines"
         />
         <Load loading={false} error={w.error} />
       </form>
