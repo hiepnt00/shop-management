@@ -300,7 +300,8 @@ function EntryForm({
 }
 export function Expenses({ ads = false }: { ads?: boolean }) {
   const confirm = useConfirm();
-  const { page, setPage, search, setSearch, keyword } = useListControls();
+  const { page, setPage, pageSize, setPageSize, search, setSearch, keyword } =
+    useListControls();
   const [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [editing, setEditing] = useState<Entry | "new" | null>(null);
@@ -308,7 +309,7 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
   const params = new URLSearchParams({ q: keyword });
   if (from) params.set("from", from);
   if (to) params.set("to", to);
-  const query = usePagedList<Entry>(path + "?" + params, { page }),
+  const query = usePagedList<Entry>(path + "?" + params, { page, pageSize }),
     w = useWrite();
   const list = query.data?.items;
   const heads = ads
@@ -443,8 +444,11 @@ export function Expenses({ ads = false }: { ads?: boolean }) {
       )}
       <ListPagination
         page={page}
+        pageSize={pageSize}
         total={query.data?.total}
         onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        pending={query.isPending || query.isPlaceholderData}
       />
       {editing && (
         <EntryForm

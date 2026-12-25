@@ -4,10 +4,25 @@ import { listPageSize } from "../lib/api";
 import { Button } from "./ui/button";
 import "./list-controls.css";
 
+const pageSizes = [10, listPageSize, 50, 100];
+
+export function usePagination() {
+  const [page, setPage] = useState(1);
+  const [pageSize, changePageSize] = useState(listPageSize);
+
+  function setPageSize(size: number) {
+    changePageSize(size);
+    setPage(1);
+  }
+
+  return { page, setPage, pageSize, setPageSize };
+}
+
 export function useListControls() {
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [page, setPage] = useState(1);
+  const pagination = usePagination();
+  const { setPage } = pagination;
 
   useEffect(() => {
     const next = search.trim();
@@ -17,9 +32,9 @@ export function useListControls() {
       setPage(1);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [keyword, search]);
+  }, [keyword, search, setPage]);
 
-  return { page, setPage, search, setSearch, keyword };
+  return { ...pagination, search, setSearch, keyword };
 }
 
 export function ListSearch({
@@ -47,43 +62,70 @@ export function ListSearch({
 
 export function ListPagination({
   page,
-  pageSize = listPageSize,
+  pageSize,
   total,
   onPageChange,
+  onPageSizeChange,
+  pending = false,
   label = "Phân trang",
 }: {
   page: number;
-  pageSize?: number;
+  pageSize: number;
   total?: number;
   onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+  pending?: boolean;
   label?: string;
 }) {
   const lastPage = Math.max(1, Math.ceil((total ?? 0) / pageSize));
+  const canNavigate = !pending && total !== undefined && page <= lastPage;
 
   useEffect(() => {
-    if (total !== undefined && page > lastPage) onPageChange(lastPage);
-  }, [lastPage, onPageChange, page, total]);
+    if (!pending && total !== undefined && page > lastPage)
+      onPageChange(lastPage);
+  }, [lastPage, onPageChange, page, pending, total]);
 
-  if (total === undefined || total === 0 || page > lastPage) return null;
   return (
     <nav className="list-pagination" aria-label={label}>
-      <span aria-live="polite">
-        Trang {page} / {lastPage} · {total.toLocaleString("vi-VN")} kết quả
+      <span className="list-pagination-summary" aria-live="polite">
+        {pending
+          ? "Đang tải kết quả…"
+          : total === undefined
+            ? `Trang ${page}`
+            : `Trang ${Math.min(page, lastPage)} / ${lastPage} · ${total.toLocaleString("vi-VN")} kết quả`}
       </span>
-      <Button
-        variant="outline"
-        disabled={page === 1}
-        onClick={() => onPageChange(page - 1)}
-      >
-        <ChevronLeft size={16} aria-hidden="true" /> Trước
-      </Button>
-      <Button
-        variant="outline"
-        disabled={page >= lastPage}
-        onClick={() => onPageChange(page + 1)}
-      >
-        Sau <ChevronRight size={16} aria-hidden="true" />
-      </Button>
+      <div className="list-pagination-controls">
+        <label className="list-page-size">
+          Dòng mỗi trang
+          <select
+            aria-label="Số dòng mỗi trang"
+            value={pageSize}
+            onChange={(event) => onPageSizeChange(Number(event.target.value))}
+          >
+            {pageSizes.map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="list-pagination-buttons">
+          <Button
+            variant="outline"
+            disabled={!canNavigate || page === 1}
+            onClick={() => onPageChange(page - 1)}
+          >
+            <ChevronLeft size={16} aria-hidden="true" /> Trước
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!canNavigate || page >= lastPage}
+            onClick={() => onPageChange(page + 1)}
+          >
+            Sau <ChevronRight size={16} aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
     </nav>
   );
 }

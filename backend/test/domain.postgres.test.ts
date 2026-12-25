@@ -53,7 +53,7 @@ async function cleanupFixture(db: PrismaService, key: string) {
 }
 
 test(
-  "list searches page through matching records and board dates affect delivery and cancellation only",
+  "list paging and board date filters stay scoped to their matching states",
   { skip: !databaseUrl },
   async () => {
     const db = fixtureDb();
@@ -150,7 +150,12 @@ test(
       const first = new Date("2032-06-09T17:00:00.000Z");
       const last = new Date("2032-06-10T16:59:59.999Z");
       const after = new Date("2032-06-10T17:00:00.000Z");
-      async function seed(status: string, suffix: string, instant: Date) {
+      async function seed(
+        status: string,
+        suffix: string,
+        instant: Date,
+        updatedAt = instant,
+      ) {
         return db.salesOrder.create({
           data: {
             orderCode: q + suffix,
@@ -160,7 +165,10 @@ test(
             status,
             deliveredAt: status === "DELIVERED" ? instant : undefined,
             cancelledAt: status === "CANCELLED" ? instant : undefined,
+            returnCompletedAt:
+              status === "RETURN_COMPLETED" ? instant : undefined,
             createdAt: instant,
+            updatedAt,
             shipping: { create: {} },
             items: {
               create: { skuId: empty.id, quantity: 1, unitSalePrice: 100 },
@@ -174,6 +182,43 @@ test(
       await seed("DELIVERED", "-after", after);
       const oldWaiting = await seed("WAITING", "-waiting", before);
       const oldReturning = await seed("RETURNING", "-returning", before);
+      const firstReturning = await seed(
+        "RETURNING",
+        "-returning-first",
+        before,
+        first,
+      );
+      const lastReturning = await seed(
+        "RETURNING",
+        "-returning-last",
+        before,
+        last,
+      );
+      const lateReturning = await seed(
+        "RETURNING",
+        "-returning-after",
+        before,
+        after,
+      );
+      const oldReturn = await seed(
+        "RETURN_COMPLETED",
+        "-return-before",
+        before,
+        first,
+      );
+      const firstReturn = await seed(
+        "RETURN_COMPLETED",
+        "-return-first",
+        first,
+        after,
+      );
+      const lastReturn = await seed(
+        "RETURN_COMPLETED",
+        "-return-last",
+        last,
+        after,
+      );
+      const lateReturn = await seed("RETURN_COMPLETED", "-return-after", after);
       await seed("CANCELLED", "-cancelled-before", before);
       const cancelled = await seed("CANCELLED", "-cancelled-first", first);
       await seed("CANCELLED", "-cancelled-after", after);
@@ -188,7 +233,61 @@ test(
           lastDelivery.id,
           oldWaiting.id,
           oldReturning.id,
+          firstReturning.id,
+          lastReturning.id,
+          lateReturning.id,
+          oldReturn.id,
+          firstReturn.id,
+          lastReturn.id,
+          lateReturn.id,
         ]),
+      );
+      const filteredBoard = await orders.list({
+        q,
+        from,
+        to,
+        returnFrom: from,
+        returnTo: to,
+      });
+      assert.ok(Array.isArray(filteredBoard));
+      assert.deepEqual(
+        new Set(filteredBoard.map(({ id }) => id)),
+        new Set([
+          draft.id,
+          oldWaiting.id,
+          firstDelivery.id,
+          lastDelivery.id,
+          firstReturning.id,
+          lastReturning.id,
+          firstReturn.id,
+          lastReturn.id,
+        ]),
+      );
+      const returnPage = await orders.list({
+        q,
+        returnFrom: from,
+        returnTo: to,
+        withTotal: "true",
+        limit: "1",
+        page: "2",
+        column: "RETURN",
+        status: "RETURN_COMPLETED",
+      });
+      assert.ok(!Array.isArray(returnPage));
+      assert.equal(returnPage.total, 2);
+      assert.deepEqual(
+        returnPage.items.map(({ id }) => id),
+        [lastReturn.id],
+      );
+      const returningBefore = await orders.list({
+        q,
+        returnTo: to,
+        status: "RETURNING",
+      });
+      assert.ok(Array.isArray(returningBefore));
+      assert.deepEqual(
+        new Set(returningBefore.map(({ id }) => id)),
+        new Set([oldReturning.id, firstReturning.id, lastReturning.id]),
       );
       const deliveredPage = await orders.list({
         q,
@@ -205,7 +304,7 @@ test(
         [firstDelivery.id],
       );
       const cancelledPage = await orders.list(
-        { q, from, to, withTotal: "true" },
+        { q, from, to, returnFrom: "2032-06-11", withTotal: "true" },
         true,
       );
       assert.ok(!Array.isArray(cancelledPage));
@@ -222,6 +321,10 @@ test(
       await orders.reorder({ orderIds: priority });
       assert.deepEqual((await orders.get(draft.id)).updatedAt, unchangedAt);
       await assert.rejects(orders.list({ from: "2032-06-11", to }));
+      await assert.rejects(
+        orders.list({ returnFrom: "2032-06-11", returnTo: to }),
+      );
+      await assert.rejects(orders.list({ returnFrom: "2032-06-33" }));
       await assert.rejects(orders.list({ withTotal: "false", limit: "501" }));
     } finally {
       await cleanupFixture(db, q);

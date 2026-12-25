@@ -57,10 +57,12 @@ the dragged card's height at its actual destination. Cards below the placeholder
 move down. Returning an order to New shows the placeholder at the bottom even
 when hovering over the column heading.
 
-The page title shares a row with Tạo đơn hàng. Keyword search matches order
-information including recipient name and phone. The top of Giao thành công
-has a delivery date filter set to the latest 14 calendar days. New, Shipping
-and Return have no time filter. Searching does not change the full New queue.
+The page title shares a row with Tạo đơn hàng. Above the board, keyword search
+shares a toolbar with the delivery date and return date filters. The controls
+wrap on narrow screens. The delivery range starts at the latest 14 calendar
+days. The return range starts with all dates and filters by completion date or
+the latest update for an active return. New and Shipping use all dates.
+Searching does not change the full New queue.
 
 Card shows icons for recipient, phone, address, quantity and amount. Tạo lúc
 and Cập nhật use explicitly labeled timestamps separate from Ngày đặt. A
@@ -120,8 +122,9 @@ name, color, size and missing quantity.
 List action columns fit their controls. Short labels and action colors
 distinguish editing, confirming and deleting.
 Products, purchases, inventory, shipping, cancelled orders and cost lists use
-server-side keyword search and pages of 20 records. New search terms reset
-the current page. FIFO lots and allocations in inventory detail page separately.
+server-side keyword search and responsive paging. Each list starts at 20 rows
+per page and offers 10, 20, 50 or 100. A new keyword or page size returns to
+page one. FIFO lots and allocations in inventory detail page separately.
 
 ## Nhận diện sản phẩm và đơn hàng
 

@@ -22,8 +22,7 @@ function spotAt(
   y: number,
 ): DropSpot | null {
   const lane = element?.closest<HTMLElement>("[data-column]");
-  if (!lane || !board.contains(lane) || element?.closest(".order-date-filter"))
-    return null;
+  if (!lane || !board.contains(lane)) return null;
   const column = lane.dataset.column!;
   const placeholder = element?.closest<HTMLElement>("[data-drop-before]");
   if (column === "NEW" && placeholder)

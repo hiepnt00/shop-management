@@ -140,11 +140,13 @@ export function DayRange({
   to,
   setFrom,
   setTo,
+  clearLabel = "Tất cả thời gian",
 }: {
   from: string;
   to: string;
   setFrom: (v: string) => void;
   setTo: (v: string) => void;
+  clearLabel?: string;
 }) {
   return (
     <div className="dates">
@@ -165,12 +167,13 @@ export function DayRange({
       {(from || to) && (
         <Button
           variant="ghost"
+          aria-label="Tất cả thời gian"
           onClick={() => {
             setFrom("");
             setTo("");
           }}
         >
-          Tất cả thời gian
+          {clearLabel}
         </Button>
       )}
     </div>

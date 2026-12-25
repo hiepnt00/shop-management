@@ -8,6 +8,7 @@ import {
   ListPagination,
   ListSearch,
   useListControls,
+  usePagination,
 } from "../components/ListControls";
 import { Button } from "../components/ui/button";
 import { useConfirm } from "../components/ConfirmDialog";
@@ -114,10 +115,11 @@ function ReceiptEdit({ id, close }: { id: string; close: () => void }) {
 }
 export function Receipts() {
   const confirm = useConfirm();
-  const { page, setPage, search, setSearch, keyword } = useListControls();
+  const { page, setPage, pageSize, setPageSize, search, setSearch, keyword } =
+    useListControls();
   const q = usePagedList<Receipt>(
     "/purchase-receipts?q=" + encodeURIComponent(keyword),
-    { page },
+    { page, pageSize },
   );
   const [id, edit] = useState(""),
     w = useWrite();
@@ -224,8 +226,11 @@ export function Receipts() {
       )}
       <ListPagination
         page={page}
+        pageSize={pageSize}
         total={q.data?.total}
         onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        pending={q.isPending || q.isPlaceholderData}
       />
       {id === "new" ? (
         <ReceiptForm close={() => edit("")} />
@@ -251,12 +256,13 @@ interface Allocation {
 }
 function StockDetail({ s, close }: { s: Stock; close: () => void }) {
   const path = "/inventory/skus/" + s.skuId;
-  const [lotsPage, setLotsPage] = useState(1);
-  const [allocationsPage, setAllocationsPage] = useState(1);
-  const lots = usePagedList<Lot>(path + "/lots", { page: lotsPage });
-  const alloc = usePagedList<Allocation>(path + "/allocations", {
-    page: allocationsPage,
-  });
+  const lotsPagination = usePagination();
+  const allocationPagination = usePagination();
+  const lots = usePagedList<Lot>(path + "/lots", lotsPagination);
+  const alloc = usePagedList<Allocation>(
+    path + "/allocations",
+    allocationPagination,
+  );
   return (
     <Panel title={skuLabel(s.sku)} onClose={close}>
       <h3>Lô nhập FIFO</h3>
@@ -275,9 +281,12 @@ function StockDetail({ s, close }: { s: Stock; close: () => void }) {
       )}
       <ListPagination
         label="Phân trang lô nhập"
-        page={lotsPage}
+        page={lotsPagination.page}
+        pageSize={lotsPagination.pageSize}
         total={lots.data?.total}
-        onPageChange={setLotsPage}
+        onPageChange={lotsPagination.setPage}
+        onPageSizeChange={lotsPagination.setPageSize}
+        pending={lots.isPending || lots.isPlaceholderData}
       />
       <h3>Phân bổ theo đơn</h3>
       <Load loading={alloc.isPending} error={alloc.error} />
@@ -300,19 +309,23 @@ function StockDetail({ s, close }: { s: Stock; close: () => void }) {
       )}
       <ListPagination
         label="Phân trang phân bổ"
-        page={allocationsPage}
+        page={allocationPagination.page}
+        pageSize={allocationPagination.pageSize}
         total={alloc.data?.total}
-        onPageChange={setAllocationsPage}
+        onPageChange={allocationPagination.setPage}
+        onPageSizeChange={allocationPagination.setPageSize}
+        pending={alloc.isPending || alloc.isPlaceholderData}
       />
     </Panel>
   );
 }
 export function Inventory() {
-  const { page, setPage, search, setSearch, keyword } = useListControls();
+  const { page, setPage, pageSize, setPageSize, search, setSearch, keyword } =
+    useListControls();
   const [selected, set] = useState<Stock | null>(null);
   const q = usePagedList<Stock>(
     "/inventory/summary?q=" + encodeURIComponent(keyword),
-    { page },
+    { page, pageSize },
   );
   const list = q.data?.items;
   return (
@@ -362,8 +375,11 @@ export function Inventory() {
       )}
       <ListPagination
         page={page}
+        pageSize={pageSize}
         total={q.data?.total}
         onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        pending={q.isPending || q.isPlaceholderData}
       />
       {selected && <StockDetail s={selected} close={() => set(null)} />}
     </>

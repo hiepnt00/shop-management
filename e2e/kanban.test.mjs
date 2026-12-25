@@ -190,9 +190,34 @@ test(
       const today = near.format(now);
       const yesterday = near.format(now - 86400000);
       const rangeStart = near.format(now - 13 * 86400000);
-      const deliveredDates = lane("DELIVERED").getByRole("group", {
+      const deliveredDates = page.getByRole("group", {
         name: "Lọc theo ngày giao",
       });
+      const returnDates = page.getByRole("group", {
+        name: "Lọc theo ngày hoàn",
+      });
+      assert.equal(await returnDates.getByLabel("Từ ngày").inputValue(), "");
+      assert.equal(await returnDates.getByLabel("Đến ngày").inputValue(), "");
+      const filterControls = [
+        page.getByRole("searchbox", { name: "Tìm đơn hàng" }),
+        deliveredDates,
+        returnDates,
+      ];
+      const desktopBounds = await Promise.all(
+        filterControls.map((el) => el.boundingBox()),
+      );
+      const centers = desktopBounds.map(({ y, height }) => y + height / 2);
+      assert.ok(Math.max(...centers) - Math.min(...centers) <= 2);
+      const boardBounds = await page.locator(".board").boundingBox();
+      assert.ok(
+        desktopBounds.every(({ y, height }) => y + height < boardBounds.y),
+      );
+      await page.setViewportSize({ width: 320, height: 568 });
+      for (const control of filterControls) {
+        const { x, width } = await control.boundingBox();
+        assert.ok(x >= 0 && x + width <= 321);
+      }
+      await page.setViewportSize({ width: 1440, height: 1100 });
       assert.equal(
         await deliveredDates.getByLabel("Từ ngày").inputValue(),
         rangeStart,
@@ -434,6 +459,25 @@ test(
       await drop(a, "SHIPPING");
       await handoff(a);
       await drop(a, "RETURN");
+      const filteredReturns = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/v1/orders" &&
+          url.searchParams.get("returnTo") === yesterday &&
+          url.searchParams.get("to") === today
+        );
+      });
+      await returnDates.getByLabel("Đến ngày").fill(yesterday);
+      const filtered = await filteredReturns;
+      assert.ok(filtered.ok());
+      const filteredOrders = await filtered.json();
+      assert.ok(filteredOrders.some((order) => order.id === b.id));
+      assert.ok(!filteredOrders.some((order) => order.id === a.id));
+      await laneCard("RETURN", a).waitFor({ state: "detached" });
+      await returnDates
+        .getByRole("button", { name: "Tất cả thời gian" })
+        .click();
+      await laneCard("RETURN", a).waitFor();
       await correctReturningOrder(a, "SHIPPING", "WAITING");
       await handoff(a);
       await drop(a, "RETURN");

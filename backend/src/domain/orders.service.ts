@@ -122,6 +122,8 @@ const filters = z
   .object({
     status: z.enum(statuses).optional(),
     column: z.enum(["NEW", "SHIPPING", "DELIVERED", "RETURN"]).optional(),
+    returnFrom: dateRange.shape.from,
+    returnTo: dateRange.shape.to,
   })
   .merge(dateRange);
 const boardOrder: Prisma.SalesOrderOrderByWithRelationInput[] = [
@@ -136,6 +138,23 @@ export class OrdersService {
     const paging = input(listQuery, raw);
     const q = input(filters, raw);
     const period = q.from || q.to ? range(q) : undefined;
+    const returnPeriod =
+      !cancelled && (q.returnFrom || q.returnTo)
+        ? range({ from: q.returnFrom, to: q.returnTo })
+        : undefined;
+    const dateScopes: Prisma.SalesOrderWhereInput[] = [];
+    if (!cancelled && period)
+      dateScopes.push({
+        OR: [{ status: { not: "DELIVERED" } }, { deliveredAt: period }],
+      });
+    if (returnPeriod)
+      dateScopes.push({
+        OR: [
+          { status: { notIn: ["RETURNING", "RETURN_COMPLETED"] } },
+          { status: "RETURNING", updatedAt: returnPeriod },
+          { status: "RETURN_COMPLETED", returnCompletedAt: returnPeriod },
+        ],
+      });
     let allowed = statuses.filter((s) => cancelled === (s === "CANCELLED"));
     if (q.status) allowed = allowed.filter((s) => s === q.status);
     if (q.column) allowed = allowed.filter((s) => orderColumns[s] === q.column);
@@ -143,10 +162,7 @@ export class OrdersService {
     const where: Prisma.SalesOrderWhereInput = {
       status: { in: allowed },
       cancelledAt: cancelled ? period : undefined,
-      AND:
-        !cancelled && period
-          ? { OR: [{ status: { not: "DELIVERED" } }, { deliveredAt: period }] }
-          : undefined,
+      AND: dateScopes,
       OR: paging.q
         ? [
             { orderCode: match },

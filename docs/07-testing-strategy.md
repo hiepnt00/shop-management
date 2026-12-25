@@ -82,9 +82,10 @@ while the form stays open.
 
 ### Search and paging
 Verify a result set across two API pages, searches by variant, supplier and
-cost fields, and page reset on a new keyword. Verify delivery and cancellation
-date bounds, including that active order lanes and hidden New priorities
-survive filtering. Order cost fixtures cover multiple FIFO lots and shortages.
+cost fields, and page reset on a new keyword or page size. Check that pager
+controls fit a 320 px viewport. Verify independent delivery, return and
+cancellation date bounds and that hidden New priorities survive filtering.
+Order cost fixtures cover multiple FIFO lots and shortages.
 
 ## Invariants
 - Available physical stock never negative.

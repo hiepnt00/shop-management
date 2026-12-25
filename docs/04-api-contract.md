@@ -10,7 +10,8 @@ Use `q` for a case-insensitive substring match across the relevant fields.
 inventory lot and allocation endpoints, `/expenses` and `/advertising-expenses`
 accept `page` and `limit` or `pageSize`. Add `withTotal=true` to receive the
 same envelope as products. The existing array shape is the default. `total`
-counts the filtered records before pagination. The app uses 20 rows per page.
+counts the filtered records before pagination. The app defaults to 20 rows per
+page and allows 10, 20, 50 or 100 rows in each list.
 
 ## Error shape
 ```json
@@ -98,9 +99,11 @@ Receipt status, lots, allocations and report changes commit together.
 
 Order keyword search includes recipient name, phone, order code, carrier and
 tracking code. `from` and `to` are inclusive dates in `Asia/Ho_Chi_Minh`.
-On `/orders` these limits apply to Delivered rows by `deliveredAt` only. On
-`/cancelled-orders` they apply to `cancelledAt`. The Kanban sends explicit
-defaults and uses the complete New priority IDs when a keyword hides orders.
+On `/orders` these limits apply to Delivered rows by `deliveredAt` only.
+`returnFrom` and `returnTo` independently apply to Returning rows by `updatedAt`
+and Return Completed rows by `returnCompletedAt`. `/cancelled-orders` uses
+`from` and `to` on `cancelledAt`. The Kanban sends explicit delivery defaults
+and uses the complete New priority IDs when a keyword hides orders.
 
 Order lines include `unitPurchasePrice`, the rounded quantity-weighted cost
 of current FIFO stock allocations, or `null` without any stock allocation.

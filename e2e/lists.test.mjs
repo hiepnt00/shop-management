@@ -78,13 +78,16 @@ test(
       }
       const pager = page.getByRole("navigation", { name: "Phân trang" });
       const bodyRows = page.locator("table tbody tr");
-      function pageResponse(endpoint, keyword, number) {
+      function pageResponse(endpoint, keyword, number, size) {
         return page.waitForResponse((response) => {
           const url = new URL(response.url());
           return (
             url.pathname === "/api/v1" + endpoint &&
             url.searchParams.get("q") === keyword &&
-            url.searchParams.get("page") === String(number)
+            url.searchParams.get("page") === String(number) &&
+            (size === undefined ||
+              (url.searchParams.get("pageSize") ??
+                url.searchParams.get("limit")) === String(size))
           );
         });
       }
@@ -100,6 +103,8 @@ test(
       const first = await search("/products", "Tìm sản phẩm", collection);
       assert.equal(first.total, 21);
       assert.equal(first.items.length, 20);
+      const size = pager.getByRole("combobox", { name: "Số dòng mỗi trang" });
+      assert.equal(await size.inputValue(), "20");
       await pager
         .getByText("Trang 1 / 2 · 21 kết quả", { exact: true })
         .waitFor();
@@ -117,9 +122,28 @@ test(
         await pager.getByRole("button", { name: "Sau" }).isDisabled(),
         true,
       );
+      const resized = pageResponse("/products", collection, 1, 10);
+      await size.selectOption("10");
+      assert.equal((await (await resized).json()).items.length, 10);
+      await pager
+        .getByText("Trang 1 / 3 · 21 kết quả", { exact: true })
+        .waitFor();
+      assert.equal(await bodyRows.count(), 10);
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 320, height: 568 });
+      for (const control of [
+        size,
+        pager.getByRole("button", { name: "Trước" }),
+        pager.getByRole("button", { name: "Sau" }),
+      ]) {
+        const { x, width } = await control.boundingBox();
+        assert.ok(x >= 0 && x + width <= 321);
+      }
+      await page.setViewportSize(viewport);
       const byVariant = await search("/products", "Tìm sản phẩm", color);
       assert.equal(byVariant.total, 1);
       assert.equal(byVariant.page, 1);
+      assert.equal(byVariant.pageSize, 10);
       await bodyRows.filter({ hasText: productName(20) }).waitFor();
 
       await open("Nhập hàng");

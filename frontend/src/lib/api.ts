@@ -130,7 +130,16 @@ export function usePagedList<T>(
   const paging = catalog
     ? `page=${page}&pageSize=${pageSize}`
     : `withTotal=true&page=${page}&limit=${pageSize}`;
-  return useRead<PagedList<T>>(path + separator + paging);
+  const url = path + separator + paging;
+  return useQuery({
+    queryKey: [url, path],
+    queryFn: () => api<PagedList<T>>(url),
+    retry: false,
+    placeholderData: (previous, previousQuery) =>
+      previous && previousQuery?.queryKey[1] === path
+        ? { ...previous, items: previous.items.slice(0, pageSize) }
+        : undefined,
+  });
 }
 
 export function useList<T>(path: string, catalog = false) {

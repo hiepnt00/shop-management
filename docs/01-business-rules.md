@@ -63,7 +63,7 @@ Meaning:
 - For a completed-return correction to IN_TRANSIT or DELIVERED, acquire full allocation after earlier Shipping demand in the same transaction. If the order is short, roll back the correction and show every shortage by product, color, size and missing quantity.
 - No arbitrary jumps/reverse transitions. Backend enforces all transitions.
 - In the app, choosing a status or dropping a card supplies the existing transition confirmation. The API still validates status, version and handoff time where required, and reports shortages or stale changes. Completing a return still requires entering its actual shipping fee.
-- The Kanban defaults to the latest 14 calendar days for Delivered only, using the actual delivery date and the shop time zone. New, Shipping and Return remain visible across all dates. Keyword search can narrow every lane and never changes allocation priority.
+- The Kanban defaults to the latest 14 calendar days for Delivered, using the actual delivery date and the shop time zone. The Return lane starts with all dates and has its own optional range. That range uses the completion date for Return Completed and the latest order update for Returning. New and Shipping remain visible across all dates. Keyword search can narrow every lane and never changes allocation priority.
 - No order status/action history feature.
 
 ## Editing orders

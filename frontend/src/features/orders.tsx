@@ -530,25 +530,31 @@ function Detail({
     </Panel>
   );
 }
+type OrderDates = { from: string; to: string };
+const allOrderDates = (): OrderDates => ({ from: "", to: "" });
+
 function orderListPath(
   path: string,
   keyword: string,
-  dates?: { from: string; to: string },
+  dates?: OrderDates,
+  returnDates?: OrderDates,
 ) {
   const params = new URLSearchParams();
   if (keyword) params.set("q", keyword);
   if (dates?.from) params.set("from", dates.from);
   if (dates?.to) params.set("to", dates.to);
+  if (returnDates?.from) params.set("returnFrom", returnDates.from);
+  if (returnDates?.to) params.set("returnTo", returnDates.to);
   return params.size ? `${path}?${params}` : path;
 }
 
-function invalidOrderDates({ from, to }: { from: string; to: string }) {
+function invalidOrderDates({ from, to }: OrderDates) {
   return Boolean(from && to && from > to);
 }
 
-function useOrderDateFilter() {
+function useOrderDateFilter(defaultDates = recentOrderDays) {
   const [{ draft, applied }, setRange] = useState(() => {
-    const dates = recentOrderDays();
+    const dates = defaultDates();
     return { draft: dates, applied: dates };
   });
   function setDate(key: "from" | "to", value: string) {
@@ -563,14 +569,53 @@ function useOrderDateFilter() {
   return { draft, applied, setDate, invalid: invalidOrderDates(draft) };
 }
 
+function OrderDateFilter({
+  title,
+  label,
+  dates,
+  onChange,
+}: {
+  title: string;
+  label: string;
+  dates: ReturnType<typeof useOrderDateFilter>;
+  onChange?: () => void;
+}) {
+  function change(key: keyof OrderDates, value: string) {
+    dates.setDate(key, value);
+    onChange?.();
+  }
+  return (
+    <div className="order-date-filter" role="group" aria-label={label}>
+      <span className="order-date-title">{title}</span>
+      <DayRange
+        {...dates.draft}
+        setFrom={(from) => change("from", from)}
+        setTo={(to) => change("to", to)}
+        clearLabel="Tất cả"
+      />
+      {dates.invalid && (
+        <p className="notice" role="alert">
+          Từ ngày phải sớm hơn hoặc bằng Đến ngày.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function OrderBoard({ title }: { title?: ReactNode }) {
   const [reviewReturn, setReviewReturn] = useState(false);
   const [selected, select] = useState(""),
     [create, setCreate] = useState(false);
-  const dates = useOrderDateFilter();
+  const deliveryDates = useOrderDateFilter();
+  const returnDates = useOrderDateFilter(allOrderDates);
   const { search, setSearch, keyword } = useListControls();
   const orders = useList<Order>(
-    orderListPath("/orders", keyword, dates.applied),
+    orderListPath(
+      "/orders",
+      keyword,
+      deliveryDates.applied,
+      returnDates.applied,
+    ),
   );
   const priority = useRead<string[]>("/orders/new-priority");
   const w = useWrite();
@@ -596,12 +641,24 @@ function OrderBoard({ title }: { title?: ReactNode }) {
           Tạo đơn hàng
         </Button>
       </div>
-      <div className="toolbar">
-        <ListSearch
-          label="Tìm đơn hàng"
-          placeholder="Tên người nhận hoặc điện thoại"
-          value={search}
-          onChange={setSearch}
+      <div className="order-filters">
+        <div className="order-keyword">
+          <ListSearch
+            label="Tìm đơn hàng"
+            placeholder="Tên người nhận hoặc điện thoại"
+            value={search}
+            onChange={setSearch}
+          />
+        </div>
+        <OrderDateFilter
+          title="Ngày giao thành công"
+          label="Lọc theo ngày giao"
+          dates={deliveryDates}
+        />
+        <OrderDateFilter
+          title="Ngày hoàn hàng"
+          label="Lọc theo ngày hoàn"
+          dates={returnDates}
         />
       </div>
       <Load
@@ -634,24 +691,6 @@ function OrderBoard({ title }: { title?: ReactNode }) {
                 {c.name}
                 <small>{list.length}</small>
               </h3>
-              {c.key === "DELIVERED" && (
-                <div
-                  className="order-date-filter"
-                  role="group"
-                  aria-label="Lọc theo ngày giao"
-                >
-                  <DayRange
-                    {...dates.draft}
-                    setFrom={(from) => dates.setDate("from", from)}
-                    setTo={(to) => dates.setDate("to", to)}
-                  />
-                  {dates.invalid && (
-                    <p className="notice" role="alert">
-                      Từ ngày phải sớm hơn hoặc bằng Đến ngày.
-                    </p>
-                  )}
-                </div>
-              )}
               {!!orders.data && !list.length && !placeholder && (
                 <p className="lane-empty">Chưa có đơn</p>
               )}
@@ -802,7 +841,8 @@ function OrderBoard({ title }: { title?: ReactNode }) {
 
 function OrderList({ cancelled }: { cancelled: boolean }) {
   const [selected, select] = useState("");
-  const { search, setSearch, keyword, page, setPage } = useListControls();
+  const { search, setSearch, keyword, page, setPage, pageSize, setPageSize } =
+    useListControls();
   const dates = useOrderDateFilter();
   const [now, tick] = useState(Date.now());
   useEffect(() => {
@@ -815,41 +855,31 @@ function OrderList({ cancelled }: { cancelled: boolean }) {
     keyword,
     cancelled ? dates.applied : undefined,
   );
-  const orders = usePagedList<Order>(path, { page });
+  const orders = usePagedList<Order>(path, { page, pageSize });
   const w = useWrite();
   const rows = orders.data?.items;
   return (
     <>
-      <div className="toolbar">
-        <ListSearch
-          label="Tìm đơn hàng"
-          placeholder={
-            cancelled
-              ? "Tên người nhận hoặc điện thoại"
-              : "Tên, điện thoại, đơn vị hoặc mã vận đơn"
-          }
-          value={search}
-          onChange={setSearch}
-        />
+      <div className={cancelled ? "order-filters" : "toolbar"}>
+        <div className={cancelled ? "order-keyword" : undefined}>
+          <ListSearch
+            label="Tìm đơn hàng"
+            placeholder={
+              cancelled
+                ? "Tên người nhận hoặc điện thoại"
+                : "Tên, điện thoại, đơn vị hoặc mã vận đơn"
+            }
+            value={search}
+            onChange={setSearch}
+          />
+        </div>
         {cancelled && (
-          <div role="group" aria-label="Lọc theo ngày hủy">
-            <DayRange
-              {...dates.draft}
-              setFrom={(from) => {
-                dates.setDate("from", from);
-                setPage(1);
-              }}
-              setTo={(to) => {
-                dates.setDate("to", to);
-                setPage(1);
-              }}
-            />
-            {dates.invalid && (
-              <p className="notice" role="alert">
-                Từ ngày phải sớm hơn hoặc bằng Đến ngày.
-              </p>
-            )}
-          </div>
+          <OrderDateFilter
+            title="Ngày hủy"
+            label="Lọc theo ngày hủy"
+            dates={dates}
+            onChange={() => setPage(1)}
+          />
         )}
       </div>
       <Load loading={orders.isPending || w.isPending} error={orders.error} />
@@ -933,8 +963,11 @@ function OrderList({ cancelled }: { cancelled: boolean }) {
       )}
       <ListPagination
         page={page}
+        pageSize={pageSize}
         total={orders.data?.total}
+        pending={orders.isPending || orders.isPlaceholderData}
         onPageChange={setPage}
+        onPageSizeChange={setPageSize}
       />
       {selected && <Detail id={selected} close={() => select("")} />}
     </>

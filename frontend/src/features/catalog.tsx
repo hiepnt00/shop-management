@@ -238,10 +238,11 @@ function Edit({ id, close }: { id: string; close: () => void }) {
 }
 export function Catalog() {
   const [edit, setEdit] = useState("");
-  const { page, setPage, search, setSearch, keyword } = useListControls();
+  const { page, setPage, pageSize, setPageSize, search, setSearch, keyword } =
+    useListControls();
   const q = usePagedList<Product>(
     "/products?q=" + encodeURIComponent(keyword),
-    { page, catalog: true },
+    { page, pageSize, catalog: true },
   );
   const list = q.data?.items;
   return (
@@ -295,8 +296,11 @@ export function Catalog() {
       )}
       <ListPagination
         page={page}
+        pageSize={pageSize}
         total={q.data?.total}
         onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        pending={q.isPending || q.isPlaceholderData}
       />
       {edit === "new" ? (
         <Form close={() => setEdit("")} />
