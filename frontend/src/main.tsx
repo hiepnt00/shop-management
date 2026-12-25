@@ -71,7 +71,7 @@ function Brand() {
       <span>
         <Store size={22} />
       </span>
-      Sổ Shop
+      Luna Closet
     </div>
   );
 }
